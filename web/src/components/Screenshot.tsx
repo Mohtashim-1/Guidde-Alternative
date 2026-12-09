@@ -5,7 +5,7 @@ export function Screenshot({ step, alt }: { step: Pick<ClientStep, "screenshot_u
   if (!step.screenshot_url) {
     return (
       <div className="shot">
-        <div className="noimg">No screenshot for this step</div>
+        <div className="noimg"><span style={{ fontSize: 26 }}>🖼</span>No screenshot for this step</div>
       </div>
     );
   }

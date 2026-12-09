@@ -22,9 +22,10 @@ export default async function Home() {
       updated_at: Date;
       step_count: number;
       thumb_key: string | null;
+      video_duration_ms: number | null;
     }[]
   >`
-    SELECT g.id, g.title, g.folder_id, g.render_status, g.visibility, g.view_count, g.updated_at,
+    SELECT g.id, g.title, g.folder_id, g.render_status, g.visibility, g.view_count, g.updated_at, g.video_duration_ms,
            (SELECT count(*)::int FROM steps s WHERE s.guide_id = g.id) AS step_count,
            COALESCE(g.thumbnail_key,
                     (SELECT s.screenshot_key FROM steps s WHERE s.guide_id = g.id AND s.screenshot_key IS NOT NULL
@@ -38,9 +39,10 @@ export default async function Home() {
       thumb_url: await signedUrl(thumb_key),
     })),
   );
+  const [{ n: tokenCount }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM api_tokens WHERE user_id = ${user.id}`;
   return (
-    <AppShell user={user}>
-      <Dashboard initialFolders={folders} initialGuides={guides} />
+    <AppShell user={user} active="guides">
+      <Dashboard initialFolders={folders} initialGuides={guides} extensionConnected={tokenCount > 0} userName={user.name || ""} />
     </AppShell>
   );
 }

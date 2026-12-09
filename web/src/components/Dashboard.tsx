@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FolderRow } from "@/lib/types";
 import { api } from "./api";
+import { plain } from "./Rich";
 
 export interface GuideCard {
   id: string;
@@ -15,6 +16,7 @@ export interface GuideCard {
   updated_at: string;
   step_count: number;
   thumb_url: string | null;
+  video_duration_ms: number | null;
 }
 
 const STATUS: Record<string, [string, string]> = {
@@ -24,19 +26,96 @@ const STATUS: Record<string, [string, string]> = {
   failed: ["Render failed", "bad"],
 };
 
-function plain(s: string) {
-  return s.replace(/\*\*(.+?)\*\*/g, "$1");
+const fmtTime = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
+
+function ago(iso: string) {
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)} d ago`;
+  return new Date(iso).toLocaleDateString();
 }
 
-export function Dashboard({ initialFolders, initialGuides }: { initialFolders: FolderRow[]; initialGuides: GuideCard[] }) {
+function CardMenu({
+  g,
+  folders,
+  onMove,
+  onDelete,
+}: {
+  g: GuideCard;
+  folders: FolderRow[];
+  onMove: (folderId: string | null) => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [sure, setSure] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) {
+        setOpen(false);
+        setSure(false);
+      }
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  return (
+    <div className="menu" ref={ref}>
+      <button className="icon-btn" aria-label="Guide actions" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        ⋯
+      </button>
+      {open && (
+        <div className="menu-pop" role="menu">
+          <Link href={`/guides/${g.id}`}>✎ Edit</Link>
+          <div className="sep" />
+          <div className="label">Move to folder</div>
+          <button onClick={() => { onMove(null); setOpen(false); }}>{g.folder_id === null ? "✓ " : ""}No folder</button>
+          {folders.map((f) => (
+            <button key={f.id} onClick={() => { onMove(f.id); setOpen(false); }}>
+              {g.folder_id === f.id ? "✓ " : ""}📁 {f.name}
+            </button>
+          ))}
+          <div className="sep" />
+          {sure ? (
+            <button className="danger" onClick={onDelete}>
+              Click again to delete forever
+            </button>
+          ) : (
+            <button className="danger" onClick={() => setSure(true)}>
+              🗑 Delete guide
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Dashboard({
+  initialFolders,
+  initialGuides,
+  extensionConnected,
+  userName,
+}: {
+  initialFolders: FolderRow[];
+  initialGuides: GuideCard[];
+  extensionConnected: boolean;
+  userName: string;
+}) {
   const [folders, setFolders] = useState(initialFolders);
   const [guides, setGuides] = useState(initialGuides);
   const [active, setActive] = useState<string | null>(null); // null = all guides
   const [newFolder, setNewFolder] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const [error, setError] = useState("");
 
-  const shown = useMemo(() => (active ? guides.filter((g) => g.folder_id === active) : guides), [guides, active]);
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return guides.filter((g) => (!active || g.folder_id === active) && (!q || plain(g.title).toLowerCase().includes(q)));
+  }, [guides, active, query]);
   const activeFolder = folders.find((f) => f.id === active);
 
   async function run(fn: () => Promise<void>) {
@@ -67,6 +146,7 @@ export function Dashboard({ initialFolders, initialGuides }: { initialFolders: F
 
   const deleteFolder = (f: FolderRow) =>
     run(async () => {
+      if (!window.confirm(`Delete the folder “${f.name}”? Its guides are kept and move to “All guides”.`)) return;
       await api(`/api/folders/${f.id}`, "DELETE");
       setFolders((fs) => fs.filter((x) => x.id !== f.id));
       setGuides((gs) => gs.map((g) => (g.folder_id === f.id ? { ...g, folder_id: null } : g)));
@@ -83,58 +163,90 @@ export function Dashboard({ initialFolders, initialGuides }: { initialFolders: F
     run(async () => {
       await api(`/api/guides/${g.id}`, "DELETE");
       setGuides((gs) => gs.filter((x) => x.id !== g.id));
-      setConfirmDelete(null);
     });
 
   return (
     <div className="dash">
-      <aside className="panel sidebar">
+      <aside className="sidebar">
+        <div className="sidebar-label">Library</div>
         <button className={`item ${active === null ? "active" : ""}`} onClick={() => setActive(null)}>
-          All guides <span className="muted">{guides.length}</span>
+          🗂 All guides <span className="count">{guides.length}</span>
         </button>
+        <div className="sidebar-label">Folders</div>
         {folders.map((f) => (
           <button key={f.id} className={`item ${active === f.id ? "active" : ""}`} onClick={() => setActive(f.id)}>
-            📁 {f.name} <span className="muted">{guides.filter((g) => g.folder_id === f.id).length}</span>
+            📁 {f.name} <span className="count">{guides.filter((g) => g.folder_id === f.id).length}</span>
           </button>
         ))}
         <form
-          className="row"
-          style={{ marginTop: 8, flexWrap: "nowrap" }}
+          className="new-folder"
           onSubmit={(e) => {
             e.preventDefault();
             addFolder();
           }}
         >
-          <input placeholder="New folder" value={newFolder} onChange={(e) => setNewFolder(e.target.value)} aria-label="New folder name" />
-          <button className="small" disabled={!newFolder.trim()}>
-            Add
-          </button>
+          <input placeholder="+ New folder" value={newFolder} onChange={(e) => setNewFolder(e.target.value)} aria-label="New folder name" />
+          {newFolder.trim() && <button className="small soft">Add</button>}
         </form>
       </aside>
 
-      <section style={{ display: "grid", gap: 16 }}>
-        <div className="spread">
-          <h1 style={{ fontSize: 24 }}>{activeFolder ? activeFolder.name : "All guides"}</h1>
-          {activeFolder && (
-            <div className="row">
-              <button className="small" onClick={() => renameFolder(activeFolder)}>
-                Rename
-              </button>
-              <button className="small danger" onClick={() => deleteFolder(activeFolder)}>
-                Delete folder
-              </button>
-            </div>
-          )}
+      <section>
+        <div className="page-head">
+          <div>
+            <h1>{activeFolder ? activeFolder.name : userName ? `Hi ${userName.split(" ")[0]} 👋` : "Your guides"}</h1>
+            <p className="muted">
+              {activeFolder ? `${shown.length} guide${shown.length === 1 ? "" : "s"} in this folder` : "Every recording becomes a step-by-step guide and a narrated video."}
+            </p>
+          </div>
+          <div className="row">
+            {activeFolder && (
+              <>
+                <button className="small" onClick={() => renameFolder(activeFolder)}>
+                  Rename
+                </button>
+                <button className="small danger" onClick={() => deleteFolder(activeFolder)}>
+                  Delete folder
+                </button>
+              </>
+            )}
+            {guides.length > 0 && (
+              <div className="search">
+                <input placeholder="Search guides" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search guides" />
+              </div>
+            )}
+          </div>
         </div>
-        {error && <p className="error">{error}</p>}
+        {error && <p className="error" style={{ marginBottom: 12 }}>{error}</p>}
+
+        {!extensionConnected && (
+          <div className="panel section" style={{ marginBottom: 20, gridTemplateColumns: "auto 1fr auto", alignItems: "center", background: "linear-gradient(135deg,#f4f2ff,#fdf2f8)" }}>
+            <span style={{ fontSize: 28 }}>🧩</span>
+            <div>
+              <strong>Connect the Chrome extension to start recording</strong>
+              <div className="muted" style={{ fontSize: 14 }}>One click: no tokens to copy.</div>
+            </div>
+            <Link className="btn primary" href="/extension/connect">
+              Connect extension
+            </Link>
+          </div>
+        )}
 
         {shown.length === 0 ? (
           <div className="panel empty-state">
-            <h2 style={{ fontSize: 18 }}>{guides.length ? "No guides in this folder" : "No guides yet"}</h2>
-            <p className="muted" style={{ margin: 0, maxWidth: 460 }}>
-              Record a workflow with the Chrome extension. Connect it in <Link href="/settings">Settings</Link>, then click
-              Start recording. Your guide appears here when you stop.
-            </p>
+            <div className="art">🎬</div>
+            <h2 style={{ fontSize: 20 }}>{query ? "No guides match your search" : guides.length ? "No guides in this folder" : "Create your first guide"}</h2>
+            {!guides.length && (
+              <>
+                <p className="muted" style={{ margin: 0, maxWidth: 480 }}>
+                  Record any workflow in Chrome. The AI writes each step, adds highlights and a voiceover, and makes a video you can share.
+                </p>
+                <div className="steps-howto">
+                  <div><b>1. Click the extension</b>Guide Recorder icon in Chrome’s toolbar → Start recording.</div>
+                  <div><b>2. Do the task</b>Click through it normally. Each click becomes a step with a screenshot.</div>
+                  <div><b>3. Press Stop</b>The guide opens here, written by AI and ready to edit and share.</div>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="cards">
@@ -147,40 +259,31 @@ export function Dashboard({ initialFolders, initialGuides }: { initialFolders: F
                     className="thumb"
                     style={g.thumb_url ? { backgroundImage: `url("${g.thumb_url}")` } : undefined}
                     aria-label={`Open ${plain(g.title)}`}
-                  />
+                  >
+                    <span className="play">
+                      <span>✎</span>
+                    </span>
+                    <span className="thumb-meta">
+                      <span className="pill">{g.step_count} steps</span>
+                      {g.video_duration_ms && g.render_status === "ready" && <span className="pill">▶ {fmtTime(g.video_duration_ms)}</span>}
+                    </span>
+                  </Link>
                   <div className="card-body">
                     <Link href={`/guides/${g.id}`} className="card-title">
                       {plain(g.title)}
                     </Link>
-                    <div className="row">
-                      <span className="badge">{g.step_count} steps</span>
-                      {status && <span className={`badge ${status[1]}`}>{status[0]}</span>}
-                      {g.visibility === "public" && <span className="badge info">Public · {g.view_count} views</span>}
-                    </div>
-                    <div className="row" style={{ flexWrap: "nowrap" }}>
-                      <select
-                        aria-label="Move to folder"
-                        value={g.folder_id ?? ""}
-                        onChange={(e) => moveGuide(g, e.target.value || null)}
-                        style={{ fontSize: 13, padding: "4px 6px" }}
-                      >
-                        <option value="">No folder</option>
-                        {folders.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </select>
-                      {confirmDelete === g.id ? (
-                        <button className="small danger" onClick={() => deleteGuide(g)}>
-                          Confirm
-                        </button>
-                      ) : (
-                        <button className="small ghost danger" onClick={() => setConfirmDelete(g.id)} aria-label="Delete guide">
-                          Delete
-                        </button>
+                  </div>
+                  <div className="card-foot">
+                    <span className="row" style={{ gap: 6 }}>
+                      <span className="faint" style={{ fontSize: 12 }}>{ago(g.updated_at)}</span>
+                      {status && (
+                        <span className={`badge ${status[1]}`}>
+                          <span className="dot" /> {status[0]}
+                        </span>
                       )}
-                    </div>
+                      {g.visibility === "public" && <span className="badge info">👁 {g.view_count}</span>}
+                    </span>
+                    <CardMenu g={g} folders={folders} onMove={(f) => moveGuide(g, f)} onDelete={() => deleteGuide(g)} />
                   </div>
                 </article>
               );

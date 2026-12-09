@@ -12,15 +12,22 @@ export default async function SettingsPage() {
   const tokens = await sql<{ id: string; name: string; last_used_at: Date | null; created_at: Date }[]>`
     SELECT id, name, last_used_at, created_at FROM api_tokens WHERE user_id = ${user.id} ORDER BY created_at DESC`;
   return (
-    <AppShell user={user}>
-      <div style={{ maxWidth: 720, display: "grid", gap: 20 }}>
-        <h1 style={{ fontSize: 24 }}>Settings</h1>
+    <AppShell user={user} active="settings">
+      <div className="settings-grid">
+        <div className="page-head" style={{ marginBottom: 0 }}>
+          <h1>Settings</h1>
+        </div>
         <section className="panel section">
           <h3>Account</h3>
-          <p style={{ margin: 0 }}>
-            {user.name ? `${user.name} · ` : ""}
-            {user.email}
-          </p>
+          <div className="row" style={{ gap: 14 }}>
+            <span className="avatar" style={{ width: 44, height: 44, fontSize: 17 }}>
+              {(user.name || user.email)[0]?.toUpperCase()}
+            </span>
+            <div>
+              <div style={{ fontWeight: 600 }}>{user.name || "No name"}</div>
+              <div className="muted" style={{ fontSize: 14 }}>{user.email}</div>
+            </div>
+          </div>
         </section>
         <TokensPanel
           appUrl={env.appUrl}

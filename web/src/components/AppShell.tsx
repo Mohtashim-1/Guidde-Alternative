@@ -2,28 +2,38 @@ import Link from "next/link";
 import type { User } from "@/lib/auth";
 import { LogoutButton } from "./LogoutButton";
 
-export function Logo() {
+export function Logo({ light = false }: { light?: boolean }) {
   return (
-    <Link href="/" className="logo">
+    <Link href="/" className="logo" style={light ? { color: "#fff" } : undefined}>
       <span className="logo-mark">▶</span> Guides
     </Link>
   );
 }
 
-export function AppShell({ user, children }: { user: User; children: React.ReactNode }) {
+export function AppShell({ user, children, active }: { user: User; children: React.ReactNode; active?: "guides" | "settings" }) {
+  const initial = (user.name || user.email).trim()[0]?.toUpperCase() ?? "?";
   return (
     <>
       <header className="topbar">
         <div className="topbar-inner">
           <Logo />
           <nav className="nav">
-            <Link href="/">Guides</Link>
-            <Link href="/settings">Settings</Link>
+            <Link href="/" className={active === "guides" ? "on" : undefined}>
+              Guides
+            </Link>
+            <Link href="/settings" className={active === "settings" ? "on" : undefined}>
+              Settings
+            </Link>
           </nav>
-          <span className="muted" style={{ fontSize: 13 }}>
-            {user.email}
-          </span>
-          <LogoutButton />
+          <Link href="/extension/connect" className="btn primary small">
+            ● New recording
+          </Link>
+          <div className="user-menu">
+            <span className="avatar" title={user.email}>
+              {initial}
+            </span>
+            <LogoutButton />
+          </div>
         </div>
       </header>
       <main className="page">{children}</main>

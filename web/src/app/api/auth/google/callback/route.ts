@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { createUser, startSession } from "@/lib/auth";
+import { createUser, safeNext, startSession } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { env, googleEnabled } from "@/lib/env";
 
@@ -12,7 +12,9 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const jar = await cookies();
   const expected = jar.get("g_state")?.value;
+  const next = safeNext(jar.get("g_next")?.value);
   jar.delete("g_state");
+  jar.delete("g_next");
   if (!expected || url.searchParams.get("state") !== expected) return fail("Sign-in expired, please try again");
   const code = url.searchParams.get("code");
   if (!code) return fail("Google sign-in was cancelled");
@@ -51,5 +53,5 @@ export async function GET(req: Request) {
     }
   }
   await startSession(userId);
-  return NextResponse.redirect(`${env.appUrl}/`);
+  return NextResponse.redirect(`${env.appUrl}${next}`);
 }

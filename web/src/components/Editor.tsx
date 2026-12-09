@@ -5,6 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Annotations, ClientGuide, ClientStep, FolderRow } from "@/lib/types";
 import { VOICES } from "@/lib/types";
 import { api } from "./api";
+import { plain } from "./Rich";
+import { autosize, RichField } from "./RichField";
 import { Screenshot } from "./Screenshot";
 
 type GuidePatch = Partial<
@@ -28,6 +30,7 @@ type GuidePatch = Partial<
   >
 >;
 type StepPatch = Partial<Pick<ClientStep, "title" | "description" | "narration" | "annotations" | "duration_ms" | "clip_start_ms" | "clip_end_ms">>;
+type Tab = "video" | "share" | "export" | "details";
 
 const secs = (ms: number | null) => (ms == null ? "" : String(Math.round(ms / 100) / 10));
 const toMs = (v: string) => (v.trim() === "" ? null : Math.max(0, Math.round(parseFloat(v) * 1000)) || 0);
@@ -36,25 +39,51 @@ const fmtTime = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((
 function rawDescription(s: ClientStep): string {
   const e = s.element as Record<string, string>;
   const name = e.label ?? e.aria_label ?? e.text ?? e.title ?? e.placeholder ?? e.alt ?? e.name;
-  if (s.action === "navigate") return `Opened ${s.page_title || s.url}`;
-  return `${s.action} ${name ? `"${name}"` : `unlabeled ${e.tag ?? "element"}`}${s.action === "select" && s.value ? ` → ${s.value}` : ""}`;
+  if (s.action === "navigate") return `Recorded: opened ${s.page_title || s.url}`;
+  return `Recorded: ${s.action} ${name ? `"${name}"` : `unlabeled ${e.tag ?? "element"}`}${s.action === "select" && s.value ? ` → ${s.value}` : ""}`;
 }
+
+/** Textarea that grows with its content. */
+function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (ref.current) autosize(ref.current);
+  }, [props.value]);
+  return <textarea ref={ref} rows={1} {...props} />;
+}
+
+const ANNOTATIONS: { key: keyof Annotations; label: string; hint: string }[] = [
+  { key: "box", label: "▢ Highlight", hint: "Box around the clicked element" },
+  { key: "arrow", label: "↗ Arrow", hint: "Arrow pointing at the element" },
+  { key: "ripple", label: "◎ Click", hint: "Click animation in the video" },
+  { key: "zoom", label: "⊕ Zoom", hint: "Zoom in on the element in the video" },
+];
 
 export function Editor({ initial, folders }: { initial: ClientGuide; folders: FolderRow[] }) {
   const [guide, setGuide] = useState(initial);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [gifsPending, setGifsPending] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(initial.steps[0]?.id ?? null);
+  const [tab, setTab] = useState<Tab>("video");
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const pending = useRef(0);
   const audio = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const docRef = useRef<HTMLDivElement | null>(null);
 
   const recordingMode = guide.has_recording && guide.use_recording;
+  const say = (text: string, error = false) => setToast({ text, error });
+
+  useEffect(() => {
+    if (!toast || toast.error) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   // ------------------------------------------------------------ saving
   const save = useCallback((key: string, fn: () => Promise<unknown>, delay = 600) => {
@@ -73,7 +102,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
         } catch (e) {
           pending.current--;
           setSaveState("error");
-          setMessage({ text: (e as Error).message, error: true });
+          setToast({ text: (e as Error).message, error: true });
         }
       }, delay),
     );
@@ -89,7 +118,6 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
     save(`s:${id}:${Object.keys(patch).join(",")}`, () => api(`/api/guides/${guide.id}/steps/${id}`, "PATCH", patch), delay);
   };
 
-  // Warn before leaving with unsaved edits.
   useEffect(() => {
     const onLeave = (e: BeforeUnloadEvent) => {
       if (timers.current.size || pending.current) e.preventDefault();
@@ -98,20 +126,38 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
     return () => window.removeEventListener("beforeunload", onLeave);
   }, []);
 
+  // Highlight the step that is in view, in the rail.
+  useEffect(() => {
+    const root = docRef.current;
+    if (!root) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (vis) setActiveId((vis.target as HTMLElement).dataset.stepId ?? null);
+      },
+      { root, rootMargin: "-20% 0px -60% 0px" },
+    );
+    root.querySelectorAll("[data-step-id]").forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [guide.steps.length]);
+
+  const goTo = (id: string) => {
+    setActiveId(id);
+    document.getElementById(`step-${id}`)?.scrollIntoView({ block: "start" });
+  };
+
   async function act<T>(label: string, fn: () => Promise<T>, done?: (r: T) => void) {
     setBusy(label);
-    setMessage(null);
     try {
       const r = await fn();
       done?.(r);
     } catch (e) {
-      setMessage({ text: (e as Error).message, error: true });
+      say((e as Error).message, true);
     } finally {
       setBusy(null);
     }
   }
 
-  /** Replace server-owned fields, keep the user's in-progress text. */
   const applyServerSteps = (g: ClientGuide) => setGuide((cur) => ({ ...cur, steps: g.steps, updated_at: g.updated_at }));
 
   // ------------------------------------------------------------ render polling
@@ -138,9 +184,10 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
             chapters: fresh.chapters,
             steps: cur.steps.map((s) => ({ ...s, gif_url: fresh.steps.find((f) => f.id === s.id)?.gif_url ?? s.gif_url })),
           }));
+          if (fresh.render_status === "ready" && guide.render_status !== "ready") say("Your video is ready.");
           if (gifsDone) {
             setGifsPending(false);
-            setMessage(gifJob.status === "done" ? { text: "GIFs are ready: download them from each step." } : { text: "GIF export failed.", error: true });
+            say(gifJob.status === "done" ? "GIFs are ready. Download them from the Export tab." : "GIF export failed.", gifJob.status !== "done");
           }
         }
       } catch {
@@ -153,7 +200,6 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
   // ------------------------------------------------------------ actions
   async function runGenerate(stepIds?: string[]) {
     setBusy(stepIds ? `rewrite:${stepIds[0]}` : "generate");
-    setMessage(null);
     try {
       const r = await api<{ guide: ClientGuide; model: string; fallback_count: number }>(
         `/api/guides/${guide.id}/generate`,
@@ -162,11 +208,9 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
       );
       if (stepIds) applyServerSteps(r.guide);
       else setGuide(r.guide);
-      setMessage({
-        text: r.fallback_count ? `Done. ${r.fallback_count} step(s) used template text because the AI failed on them.` : `Written by ${r.model}.`,
-      });
+      say(r.fallback_count ? `Done. ${r.fallback_count} step(s) used template text because the AI failed on them.` : "Text rewritten with AI.");
     } catch (e) {
-      setMessage({ text: (e as Error).message, error: true });
+      say((e as Error).message, true);
     } finally {
       setBusy(null);
       setConfirm(null);
@@ -178,7 +222,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
       if (kind === "video") setGuide((g) => ({ ...g, render_status: "queued", render_error: null }));
       else {
         setGifsPending(true);
-        setMessage({ text: "Making GIFs…" });
+        say("Making GIFs…");
       }
     });
 
@@ -200,12 +244,16 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
   const drop = (targetId: string) => {
     if (!dragId || dragId === targetId) return;
     const ids = guide.steps.map((s) => s.id).filter((x) => x !== dragId);
-    ids.splice(ids.indexOf(targetId) + (guide.steps.findIndex((s) => s.id === dragId) < guide.steps.findIndex((s) => s.id === targetId) ? 1 : 0), 0, dragId);
+    const after = guide.steps.findIndex((s) => s.id === dragId) < guide.steps.findIndex((s) => s.id === targetId);
+    ids.splice(ids.indexOf(targetId) + (after ? 1 : 0), 0, dragId);
     reorder(ids);
   };
 
   const stepOp = (op: "merge" | "split", id: string) =>
-    act(`${op}:${id}`, () => api<ClientGuide>(`/api/guides/${guide.id}/steps/${id}/${op}`, "POST"), applyServerSteps);
+    act(`${op}:${id}`, () => api<ClientGuide>(`/api/guides/${guide.id}/steps/${id}/${op}`, "POST"), (g) => {
+      applyServerSteps(g);
+      say(op === "merge" ? "Steps merged." : "Step split in two.");
+    });
 
   const deleteStep = (id: string) =>
     act(`delete:${id}`, () => api(`/api/guides/${guide.id}/steps/${id}`, "DELETE"), () => {
@@ -214,28 +262,34 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
     });
 
   async function speak(key: string, text: string) {
-    if (!text.trim()) return setMessage({ text: "Nothing to read yet.", error: true });
+    if (!text.trim()) return say("Nothing to read yet.", true);
+    if (busy === `playing:${key}`) {
+      audio.current?.pause();
+      setBusy(null);
+      return;
+    }
     audio.current?.pause();
     setBusy(`voice:${key}`);
     try {
       const r = await fetch("/api/tts", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, voice: guide.voice }),
+        body: JSON.stringify({ text: plain(text), voice: guide.voice }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "Voiceover failed");
       audio.current = new Audio(URL.createObjectURL(await r.blob()));
+      audio.current.onended = () => setBusy((b) => (b === `playing:${key}` ? null : b));
       await audio.current.play();
+      setBusy(`playing:${key}`);
     } catch (e) {
-      setMessage({ text: (e as Error).message, error: true });
-    } finally {
       setBusy(null);
+      say((e as Error).message, true);
     }
   }
 
   const copy = async (text: string, what: string) => {
     await navigator.clipboard.writeText(text);
-    setMessage({ text: `${what} copied.` });
+    say(`${what} copied.`);
   };
 
   const seek = (ms: number) => {
@@ -246,390 +300,536 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
   };
 
   const hasText = guide.steps.some((s) => s.title.trim());
+  const working = !!busy && !busy.startsWith("playing:");
+  const voiceBtn = (key: string, text: string) =>
+    busy === `voice:${key}` ? "…" : busy === `playing:${key}` ? "■" : "▶";
 
   // ------------------------------------------------------------ UI
   return (
-    <div className="editor">
-      <div style={{ display: "grid", gap: 16, minWidth: 0 }}>
-        <div className="spread">
-          <Link href="/" className="muted">
-            ← All guides
-          </Link>
-          <span className="saved" aria-live="polite">
-            {saveState === "saving" ? "Saving…" : saveState === "saved" ? "All changes saved" : saveState === "error" ? "Not saved" : ""}
-          </span>
-        </div>
-        <input
-          className="title-input"
-          aria-label="Guide title"
-          value={guide.title}
-          onChange={(e) => patchGuide({ title: e.target.value })}
-        />
-        <textarea
-          aria-label="Summary"
-          placeholder="Summary"
-          value={guide.summary}
-          onChange={(e) => patchGuide({ summary: e.target.value })}
-        />
-        <div className="row">
-          {hasText && confirm !== "generate" ? (
-            <button className="primary" disabled={!!busy} onClick={() => setConfirm("generate")}>
-              ✨ Regenerate all text
-            </button>
-          ) : (
-            <button className="primary" disabled={!!busy} onClick={() => runGenerate()}>
-              {busy === "generate" ? "Writing…" : hasText ? "Replace all text?" : "✨ Generate text with AI"}
-            </button>
-          )}
-          {confirm === "generate" && (
-            <button className="small ghost" onClick={() => setConfirm(null)}>
-              Cancel
-            </button>
-          )}
-          {message && (
-            <span className={message.error ? "error" : "muted"} role="status">
-              {message.text}
-            </span>
-          )}
-        </div>
+    <div className="ed">
+      <header className="ed-head">
+        <Link href="/" className="btn icon-btn" aria-label="All guides" title="All guides">
+          ←
+        </Link>
+        <Link href="/" className="logo" aria-label="Home">
+          <span className="logo-mark">▶</span>
+        </Link>
+        <input className="title-input" aria-label="Guide title" value={guide.title} onChange={(e) => patchGuide({ title: e.target.value })} />
+        <span className="saved" aria-live="polite">
+          {saveState === "saving" ? "Saving…" : saveState === "saved" ? "✓ Saved" : saveState === "error" ? "Not saved" : ""}
+        </span>
+        <span style={{ flex: 1 }} />
+        <button className="soft" disabled={working} onClick={() => setTab("share")}>
+          Share
+        </button>
+        <button className="primary" disabled={rendering || working || !guide.steps.length} onClick={() => { setTab("video"); render("video"); }}>
+          {rendering ? "Rendering…" : guide.video_url ? "↻ Re-render video" : "▶ Make video"}
+        </button>
+      </header>
 
-        {guide.video_url && guide.render_status === "ready" && (
-          <section className="panel section">
-            <div className="spread">
-              <h3>Video</h3>
-              {guide.video_duration_ms && <span className="muted">{fmtTime(guide.video_duration_ms)}</span>}
-            </div>
-            <video ref={videoRef} className="video" src={guide.video_url} controls preload="metadata" />
-            {guide.chapters.length > 0 && (
-              <div className="chapters">
-                {guide.chapters.map((c, i) => (
-                  <button key={c.step_id + i} className="chapter" onClick={() => seek(c.start_ms)}>
-                    <span className="t">{fmtTime(c.start_ms)}</span>
-                    <span>{c.title.replace(/\*\*(.+?)\*\*/g, "$1")}</span>
+      <div className="ed-body">
+        {/* ---------------- step rail */}
+        <nav className="ed-rail" aria-label="Steps">
+          <div className="rail-label">
+            <span>Steps</span>
+            <span>{guide.steps.length}</span>
+          </div>
+          {guide.intro_slide && (
+            <button className="rail-item rail-slide" onClick={() => document.getElementById("intro")?.scrollIntoView()}>
+              <span className="rail-num">▸</span>
+              <span className="rail-thumb" style={{ background: guide.brand_color }}>Intro</span>
+            </button>
+          )}
+          {guide.steps.map((s, i) => (
+            <button
+              key={s.id}
+              className={`rail-item ${activeId === s.id ? "on" : ""} ${dragId === s.id ? "dragging" : ""} ${overId === s.id && dragId !== s.id ? "drop-target" : ""}`}
+              draggable
+              onClick={() => goTo(s.id)}
+              onDragStart={(e) => {
+                setDragId(s.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={() => {
+                setDragId(null);
+                setOverId(null);
+              }}
+              onDragOver={(e) => {
+                if (!dragId) return;
+                e.preventDefault();
+                setOverId(s.id);
+              }}
+              onDragLeave={() => setOverId((o) => (o === s.id ? null : o))}
+              onDrop={(e) => {
+                e.preventDefault();
+                drop(s.id);
+                setDragId(null);
+                setOverId(null);
+              }}
+              title="Click to jump · drag to reorder"
+            >
+              <span className="rail-num">{i + 1}</span>
+              <span>
+                <span className="rail-thumb" style={s.screenshot_url ? { backgroundImage: `url("${s.screenshot_url}")` } : undefined}>
+                  {!s.screenshot_url && "No image"}
+                </span>
+                <span className="rail-title">{plain(s.title) || rawDescription(s).replace("Recorded: ", "")}</span>
+              </span>
+            </button>
+          ))}
+          {guide.outro_slide && (
+            <button className="rail-item rail-slide" onClick={() => document.getElementById("outro")?.scrollIntoView()}>
+              <span className="rail-num">▸</span>
+              <span className="rail-thumb" style={{ background: guide.brand_color }}>Outro</span>
+            </button>
+          )}
+        </nav>
+
+        {/* ---------------- document */}
+        <main className="ed-doc" ref={docRef}>
+          <div className="doc">
+            <div className="doc-intro">
+              <AutoText
+                className="summary"
+                aria-label="Summary"
+                placeholder="Add a short summary of what this guide shows…"
+                value={guide.summary}
+                onChange={(e) => patchGuide({ summary: e.target.value })}
+              />
+              <div className="doc-toolbar">
+                {hasText && confirm !== "generate" ? (
+                  <button className="soft small" disabled={working} onClick={() => setConfirm("generate")}>
+                    ✨ Rewrite all with AI
                   </button>
-                ))}
+                ) : (
+                  <button className="primary small" disabled={working} onClick={() => runGenerate()}>
+                    {busy === "generate" ? "Writing…" : hasText ? "Replace all text?" : "✨ Write steps with AI"}
+                  </button>
+                )}
+                {confirm === "generate" && (
+                  <button className="small ghost" onClick={() => setConfirm(null)}>
+                    Cancel
+                  </button>
+                )}
+                <span className="faint" style={{ fontSize: 13 }}>
+                  Click any text to edit it. Wrap words in **double stars** to make them bold.
+                </span>
               </div>
-            )}
-          </section>
-        )}
+            </div>
 
-        <div className="steps">
-          {guide.steps.map((s, i) => {
-            const ann = s.annotations;
-            const setAnn = (k: keyof Annotations, v: boolean) => patchStep(s.id, { annotations: { ...ann, [k]: v } }, 0);
-            return (
-              <article
-                key={s.id}
-                data-testid="step"
-                className={`panel step ${dragId === s.id ? "dragging" : ""} ${overId === s.id && dragId !== s.id ? "drop-target" : ""}`}
-                onDragOver={(e) => {
-                  if (!dragId) return;
-                  e.preventDefault();
-                  setOverId(s.id);
-                }}
-                onDragLeave={() => setOverId((o) => (o === s.id ? null : o))}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  drop(s.id);
-                  setDragId(null);
-                  setOverId(null);
-                }}
-              >
-                <Screenshot step={s} />
-                <div className="step-body">
+            {guide.video_url && guide.render_status === "ready" && (
+              <section className="panel doc-step" style={{ gap: 12 }}>
+                <div className="spread">
+                  <h3 style={{ fontSize: 15 }}>🎬 Video</h3>
+                  {guide.video_duration_ms && <span className="badge">{fmtTime(guide.video_duration_ms)}</span>}
+                </div>
+                <video ref={videoRef} className="video" src={guide.video_url} controls preload="metadata" />
+                {guide.chapters.length > 0 && (
+                  <div className="chapters">
+                    {guide.chapters.map((c, i) => (
+                      <button key={c.step_id + i} className="chapter" onClick={() => seek(c.start_ms)}>
+                        <span className="t">{fmtTime(c.start_ms)}</span>
+                        <span>{plain(c.title)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {guide.intro_slide && (
+              <section id="intro" className="panel slide-card">
+                <div className="slide-head">
+                  <span className="slide-chip" style={{ background: guide.brand_color }}>Intro slide</span>
+                  <span className="faint" style={{ fontSize: 13 }}>Shown with the title before step 1</span>
+                </div>
+                <div className="voice">
+                  <span className="voice-ico">🎙</span>
+                  <div>
+                    <div className="voice-label">Voiceover</div>
+                    <AutoText aria-label="Intro narration" value={guide.intro_narration} onChange={(e) => patchGuide({ intro_narration: e.target.value })} />
+                  </div>
+                  <button className="icon-btn" title="Listen" onClick={() => speak("intro", guide.intro_narration)}>
+                    {voiceBtn("intro", guide.intro_narration)}
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {guide.steps.map((s, i) => {
+              const ann = s.annotations;
+              const setAnn = (k: keyof Annotations) => patchStep(s.id, { annotations: { ...ann, [k]: !ann[k] } }, 0);
+              return (
+                <article
+                  key={s.id}
+                  id={`step-${s.id}`}
+                  data-step-id={s.id}
+                  data-testid="step"
+                  className={`panel doc-step ${activeId === s.id ? "on" : ""}`}
+                  onFocus={() => setActiveId(s.id)}
+                >
+                  <div className="doc-step-head">
+                    <span className="num">{i + 1}</span>
+                    <RichField
+                      variant="title"
+                      label={`step ${i + 1} title`}
+                      placeholder="Step title"
+                      value={s.title}
+                      onChange={(v) => patchStep(s.id, { title: v })}
+                    />
+                    <div className="step-tools">
+                      <button className="icon-btn" title="Move up" disabled={i === 0 || working} onClick={() => move(s.id, -1)}>
+                        ↑
+                      </button>
+                      <button className="icon-btn" title="Move down" disabled={i === guide.steps.length - 1 || working} onClick={() => move(s.id, 1)}>
+                        ↓
+                      </button>
+                      <button className="icon-btn" title="Rewrite this step with AI" disabled={working} onClick={() => runGenerate([s.id])}>
+                        {busy === `rewrite:${s.id}` ? "…" : "✨"}
+                      </button>
+                      <button className="icon-btn" title="Split into two steps" disabled={working} onClick={() => stepOp("split", s.id)}>
+                        ⑃
+                      </button>
+                      <button className="icon-btn" title="Merge with next step" disabled={working || i === guide.steps.length - 1} onClick={() => stepOp("merge", s.id)}>
+                        ⊕
+                      </button>
+                      {confirm === `delete:${s.id}` ? (
+                        <button className="small danger-solid" onClick={() => deleteStep(s.id)} onBlur={() => setConfirm(null)} autoFocus>
+                          Delete?
+                        </button>
+                      ) : (
+                        <button className="icon-btn danger" title="Delete step" disabled={working} onClick={() => setConfirm(`delete:${s.id}`)}>
+                          🗑
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <RichField
+                    variant="desc"
+                    multiline
+                    label={`step ${i + 1} note`}
+                    placeholder="Add a note for this step (shown in the written guide)…"
+                    value={s.description}
+                    onChange={(v) => patchStep(s.id, { description: v })}
+                  />
+
+                  <div className="canvas">
+                    <Screenshot step={s} />
+                  </div>
+
+                  <div className="voice">
+                    <span className="voice-ico">🎙</span>
+                    <div>
+                      <div className="voice-label">Voiceover</div>
+                      <AutoText
+                        aria-label={`Step ${i + 1} narration`}
+                        placeholder="What the voice says during this step…"
+                        value={s.narration}
+                        onChange={(e) => patchStep(s.id, { narration: e.target.value })}
+                      />
+                    </div>
+                    <button className="icon-btn" title="Listen" onClick={() => speak(s.id, s.narration)}>
+                      {voiceBtn(s.id, s.narration)}
+                    </button>
+                  </div>
+
+                  <div className="step-foot">
+                    <div className="pills">
+                      {ANNOTATIONS.map((a) => (
+                        <button key={a.key} className={`pill-toggle ${ann[a.key] ? "on" : ""}`} title={a.hint} aria-pressed={ann[a.key]} onClick={() => setAnn(a.key)}>
+                          {a.label}
+                        </button>
+                      ))}
+                    </div>
+                    {recordingMode ? (
+                      <div className="timing">
+                        Clip
+                        <input type="number" step="0.1" min="0" placeholder="start" aria-label="Clip start (s)" defaultValue={secs(s.clip_start_ms)} onBlur={(e) => patchStep(s.id, { clip_start_ms: toMs(e.target.value) }, 0)} />
+                        –
+                        <input type="number" step="0.1" min="0" placeholder="end" aria-label="Clip end (s)" defaultValue={secs(s.clip_end_ms)} onBlur={(e) => patchStep(s.id, { clip_end_ms: toMs(e.target.value) }, 0)} />s
+                      </div>
+                    ) : (
+                      <div className="timing">
+                        Duration
+                        <input type="number" step="0.5" min="0.5" placeholder="auto" aria-label="Duration (s)" defaultValue={secs(s.duration_ms)} onBlur={(e) => patchStep(s.id, { duration_ms: toMs(e.target.value) }, 0)} />s
+                      </div>
+                    )}
+                  </div>
                   <div className="spread">
-                    <div className="row">
-                      <span
-                        className="drag-handle"
-                        draggable
-                        title="Drag to reorder"
-                        onDragStart={(e) => {
-                          setDragId(s.id);
-                          e.dataTransfer.effectAllowed = "move";
-                        }}
-                        onDragEnd={() => {
-                          setDragId(null);
-                          setOverId(null);
-                        }}
-                      >
-                        ⠿
-                      </span>
-                      <span className="num">{i + 1}</span>
+                    <span className="raw">{rawDescription(s)}</span>
+                    <span className="row">
                       {s.needs_vision && <span className="badge warn">Check: unlabeled element</span>}
                       {s.fallback && <span className="badge warn">Template text</span>}
-                    </div>
-                    <div className="row">
-                      <button className="small ghost" aria-label="Move up" disabled={i === 0 || !!busy} onClick={() => move(s.id, -1)}>
-                        ▲
-                      </button>
-                      <button
-                        className="small ghost"
-                        aria-label="Move down"
-                        disabled={i === guide.steps.length - 1 || !!busy}
-                        onClick={() => move(s.id, 1)}
-                      >
-                        ▼
-                      </button>
-                    </div>
+                    </span>
                   </div>
-                  <div className="raw">{rawDescription(s)}</div>
-                  <label className="field">
-                    Title
-                    <input value={s.title} onChange={(e) => patchStep(s.id, { title: e.target.value })} />
-                  </label>
-                  <label className="field">
-                    Description
-                    <textarea value={s.description} onChange={(e) => patchStep(s.id, { description: e.target.value })} />
-                  </label>
-                  <label className="field">
-                    Narration (voiceover)
-                    <textarea value={s.narration} onChange={(e) => patchStep(s.id, { narration: e.target.value })} />
-                  </label>
-                  <div className="toggles">
-                    <label className="check">
-                      <input type="checkbox" checked={ann.box} onChange={(e) => setAnn("box", e.target.checked)} /> Highlight
-                    </label>
-                    <label className="check">
-                      <input type="checkbox" checked={ann.arrow} onChange={(e) => setAnn("arrow", e.target.checked)} /> Arrow
-                    </label>
-                    <label className="check">
-                      <input type="checkbox" checked={ann.ripple} onChange={(e) => setAnn("ripple", e.target.checked)} /> Click ripple
-                    </label>
-                    <label className="check">
-                      <input type="checkbox" checked={ann.zoom} onChange={(e) => setAnn("zoom", e.target.checked)} /> Zoom
-                    </label>
-                  </div>
-                  {recordingMode ? (
-                    <div className="row">
-                      <label className="field">
-                        Clip start (s)
-                        <input
-                          className="inline-num"
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          placeholder="auto"
-                          defaultValue={secs(s.clip_start_ms)}
-                          onBlur={(e) => patchStep(s.id, { clip_start_ms: toMs(e.target.value) }, 0)}
-                        />
-                      </label>
-                      <label className="field">
-                        Clip end (s)
-                        <input
-                          className="inline-num"
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          placeholder="auto"
-                          defaultValue={secs(s.clip_end_ms)}
-                          onBlur={(e) => patchStep(s.id, { clip_end_ms: toMs(e.target.value) }, 0)}
-                        />
-                      </label>
-                      <span className="muted" style={{ fontSize: 12, alignSelf: "end" }}>
-                        Recorded at {secs(s.timestamp_ms)}s
-                      </span>
-                    </div>
-                  ) : (
-                    <label className="field">
-                      Duration (s, empty = fit the voiceover)
-                      <input
-                        className="inline-num"
-                        type="number"
-                        step="0.5"
-                        min="0.5"
-                        placeholder="auto"
-                        defaultValue={secs(s.duration_ms)}
-                        onBlur={(e) => patchStep(s.id, { duration_ms: toMs(e.target.value) }, 0)}
-                      />
-                    </label>
-                  )}
-                  <div className="row">
-                    <button className="small" disabled={!!busy} onClick={() => speak(s.id, s.narration)}>
-                      {busy === `voice:${s.id}` ? "Loading…" : "▶ Voiceover"}
-                    </button>
-                    <button className="small" disabled={!!busy} onClick={() => runGenerate([s.id])}>
-                      {busy === `rewrite:${s.id}` ? "Writing…" : "✨ Rewrite"}
-                    </button>
-                    <button className="small" disabled={!!busy} onClick={() => stepOp("split", s.id)}>
-                      Split
-                    </button>
-                    <button className="small" disabled={!!busy || i === guide.steps.length - 1} onClick={() => stepOp("merge", s.id)}>
-                      Merge with next
-                    </button>
-                    {confirm === `delete:${s.id}` ? (
-                      <button className="small danger" onClick={() => deleteStep(s.id)}>
-                        Confirm delete
-                      </button>
-                    ) : (
-                      <button className="small ghost danger" disabled={!!busy} onClick={() => setConfirm(`delete:${s.id}`)}>
-                        Delete
-                      </button>
-                    )}
-                    {s.gif_url && (
-                      <a className="btn small" href={s.gif_url}>
-                        GIF
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-          {guide.steps.length === 0 && <div className="panel empty-state">This guide has no steps.</div>}
-        </div>
-      </div>
+                </article>
+              );
+            })}
 
-      <aside className="editor-side">
-        <section className="panel section">
-          <h3>Video</h3>
-          <div className="row">
-            <button className="primary" disabled={rendering || !!busy || !guide.steps.length} onClick={() => render("video")}>
-              {rendering ? (guide.render_status === "queued" ? "Queued…" : "Rendering…") : guide.video_url ? "Re-render video" : "Render video"}
-            </button>
-            {guide.video_download_url && guide.render_status === "ready" && (
-              <a className="btn" href={guide.video_download_url}>
-                Download MP4
-              </a>
+            {guide.steps.length === 0 && <div className="panel empty-state">This guide has no steps.</div>}
+
+            {guide.outro_slide && (
+              <section id="outro" className="panel slide-card">
+                <div className="slide-head">
+                  <span className="slide-chip" style={{ background: guide.brand_color }}>Outro slide</span>
+                  <span className="faint" style={{ fontSize: 13 }}>Closes the video</span>
+                </div>
+                <div className="voice">
+                  <span className="voice-ico">🎙</span>
+                  <div>
+                    <div className="voice-label">Voiceover</div>
+                    <AutoText aria-label="Outro narration" value={guide.outro_narration} onChange={(e) => patchGuide({ outro_narration: e.target.value })} />
+                  </div>
+                  <button className="icon-btn" title="Listen" onClick={() => speak("outro", guide.outro_narration)}>
+                    {voiceBtn("outro", guide.outro_narration)}
+                  </button>
+                </div>
+              </section>
             )}
           </div>
-          {guide.render_status === "failed" && <p className="error">Render failed: {guide.render_error}</p>}
-          {rendering && <p className="muted" style={{ margin: 0, fontSize: 13 }}>This takes about a few seconds per step.</p>}
-          <label className="check">
-            <input type="checkbox" checked={guide.intro_slide} onChange={(e) => patchGuide({ intro_slide: e.target.checked }, 0)} /> Intro slide
-          </label>
-          {guide.intro_slide && (
-            <label className="field">
-              Intro narration
-              <textarea value={guide.intro_narration} onChange={(e) => patchGuide({ intro_narration: e.target.value })} />
-              <button className="small" style={{ justifySelf: "start" }} onClick={() => speak("intro", guide.intro_narration)}>
-                {busy === "voice:intro" ? "Loading…" : "▶ Listen"}
+        </main>
+
+        {/* ---------------- side panel */}
+        <aside className="ed-side">
+          <div className="tabs" role="tablist">
+            {(["video", "share", "export", "details"] as Tab[]).map((t) => (
+              <button key={t} role="tab" aria-selected={tab === t} className={`tab ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>
+                {t[0].toUpperCase() + t.slice(1)}
               </button>
-            </label>
-          )}
-          <label className="check">
-            <input type="checkbox" checked={guide.outro_slide} onChange={(e) => patchGuide({ outro_slide: e.target.checked }, 0)} /> Outro slide
-          </label>
-          {guide.outro_slide && (
-            <label className="field">
-              Outro narration
-              <textarea value={guide.outro_narration} onChange={(e) => patchGuide({ outro_narration: e.target.value })} />
-            </label>
-          )}
-          <label className="field">
-            Voice
-            <select value={guide.voice} onChange={(e) => patchGuide({ voice: e.target.value }, 0)}>
-              {VOICES.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label} ({v.id})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            Audio
-            <select value={guide.audio_source} onChange={(e) => patchGuide({ audio_source: e.target.value as ClientGuide["audio_source"] }, 0)}>
-              <option value="ai">AI voiceover</option>
-              <option value="mic" disabled={!guide.recording_has_audio}>
-                My recorded voice{guide.recording_has_audio ? "" : " (no mic recording)"}
-              </option>
-              <option value="none">No audio</option>
-            </select>
-          </label>
-          {guide.has_recording && (
-            <label className="check">
-              <input type="checkbox" checked={guide.use_recording} onChange={(e) => patchGuide({ use_recording: e.target.checked }, 0)} /> Use screen
-              recording (instead of screenshots)
-            </label>
-          )}
-          {guide.has_camera && (
-            <label className="check">
-              <input type="checkbox" checked={guide.show_camera} onChange={(e) => patchGuide({ show_camera: e.target.checked }, 0)} /> Webcam bubble
-            </label>
-          )}
-          <div className="row">
-            <label className="field" style={{ flex: 1 }}>
-              Brand color
-              <input type="color" value={guide.brand_color} onChange={(e) => patchGuide({ brand_color: e.target.value }, 300)} />
-            </label>
+            ))}
           </div>
-          <button className="small" disabled={!!busy || gifsPending} onClick={() => render("gifs")}>
-            {gifsPending ? "Making GIFs…" : "Make a GIF for each step"}
-          </button>
-        </section>
 
-        <section className="panel section">
-          <h3>Share</h3>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={guide.visibility === "public"}
-              onChange={(e) => patchGuide({ visibility: e.target.checked ? "public" : "private" }, 0)}
-            />{" "}
-            Anyone with the link can view
-          </label>
-          {guide.visibility === "public" ? (
-            <>
-              <div className="codebox">{guide.share_url}</div>
-              <div className="row">
-                <button className="small" onClick={() => copy(guide.share_url, "Link")}>
-                  Copy link
-                </button>
-                <a className="btn small" href={guide.share_url} target="_blank" rel="noreferrer">
-                  Open
-                </a>
-                <button className="small" onClick={() => copy(guide.embed_code, "Embed code")}>
-                  Copy embed code
-                </button>
+          {tab === "video" && (
+            <div className="side-body">
+              <div className="render-box">
+                {rendering ? (
+                  <>
+                    <strong>{guide.render_status === "queued" ? "Waiting for the renderer…" : "Rendering your video…"}</strong>
+                    <div className="progress"><span /></div>
+                    <span className="muted" style={{ fontSize: 13 }}>About a few seconds per step. You can keep editing.</span>
+                  </>
+                ) : (
+                  <>
+                    <strong>{guide.video_url ? "Video ready" : "Turn this guide into a video"}</strong>
+                    <span className="muted" style={{ fontSize: 13 }}>
+                      {guide.video_url
+                        ? "Edits are not in the video until you render again."
+                        : "Narrated with the voice below, with highlights, zoom and chapters."}
+                    </span>
+                    <button className="primary big" disabled={working || !guide.steps.length} onClick={() => render("video")}>
+                      {guide.video_url ? "↻ Render again" : "▶ Make video"}
+                    </button>
+                    {guide.video_download_url && guide.render_status === "ready" && (
+                      <a className="btn" href={guide.video_download_url}>
+                        ⬇ Download MP4
+                      </a>
+                    )}
+                  </>
+                )}
+                {guide.render_status === "failed" && <p className="error">Render failed: {guide.render_error}</p>}
               </div>
-              <span className="muted" style={{ fontSize: 13 }}>
-                {guide.view_count} view{guide.view_count === 1 ? "" : "s"}
-              </span>
-            </>
-          ) : (
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              Private: only people in your workspace can open it.
-            </p>
+
+              <div className="side-section">
+                <h4>Voice</h4>
+                <label className="field">
+                  Audio
+                  <select value={guide.audio_source} onChange={(e) => patchGuide({ audio_source: e.target.value as ClientGuide["audio_source"] }, 0)}>
+                    <option value="ai">AI voiceover</option>
+                    <option value="mic" disabled={!guide.recording_has_audio}>
+                      My recorded voice{guide.recording_has_audio ? "" : " (no mic in recording)"}
+                    </option>
+                    <option value="none">No audio</option>
+                  </select>
+                </label>
+                {guide.audio_source === "ai" && (
+                  <label className="field">
+                    AI voice
+                    <div className="row" style={{ flexWrap: "nowrap" }}>
+                      <select value={guide.voice} onChange={(e) => patchGuide({ voice: e.target.value }, 0)}>
+                        {VOICES.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="icon-btn"
+                        title="Preview voice"
+                        onClick={() => speak("sample", guide.steps[0]?.narration || guide.intro_narration || "Hi! This is how your guide will sound.")}
+                      >
+                        {voiceBtn("sample", "")}
+                      </button>
+                    </div>
+                  </label>
+                )}
+              </div>
+
+              <div className="side-section">
+                <h4>Slides</h4>
+                <label className="switch">
+                  Intro slide
+                  <input type="checkbox" checked={guide.intro_slide} onChange={(e) => patchGuide({ intro_slide: e.target.checked }, 0)} />
+                </label>
+                <label className="switch">
+                  Outro slide
+                  <input type="checkbox" checked={guide.outro_slide} onChange={(e) => patchGuide({ outro_slide: e.target.checked }, 0)} />
+                </label>
+                <label className="switch">
+                  Brand colour
+                  <input type="color" className="swatch" value={guide.brand_color} onChange={(e) => patchGuide({ brand_color: e.target.value }, 300)} />
+                </label>
+              </div>
+
+              {(guide.has_recording || guide.has_camera) && (
+                <div className="side-section">
+                  <h4>Recording</h4>
+                  {guide.has_recording && (
+                    <label className="switch">
+                      Use screen recording
+                      <input type="checkbox" checked={guide.use_recording} onChange={(e) => patchGuide({ use_recording: e.target.checked }, 0)} />
+                    </label>
+                  )}
+                  {guide.has_camera && (
+                    <label className="switch">
+                      Webcam bubble
+                      <input type="checkbox" checked={guide.show_camera} onChange={(e) => patchGuide({ show_camera: e.target.checked }, 0)} />
+                    </label>
+                  )}
+                  <span className="faint" style={{ fontSize: 12 }}>Off = the video is built from the step screenshots.</span>
+                </div>
+              )}
+            </div>
           )}
-        </section>
 
-        <section className="panel section">
-          <h3>Export</h3>
-          <div className="row">
-            <a className="btn small" href={`/api/guides/${guide.id}/export?format=pdf`}>
-              PDF
-            </a>
-            <a className="btn small" href={`/api/guides/${guide.id}/export?format=html`}>
-              Web page
-            </a>
-            <a className="btn small" href={`/api/guides/${guide.id}/export?format=md`}>
-              Markdown
-            </a>
-          </div>
-        </section>
+          {tab === "share" && (
+            <div className="side-body">
+              <div className="side-section">
+                <label className="switch">
+                  <span>
+                    <strong>Public link</strong>
+                    <br />
+                    <span className="muted" style={{ fontSize: 13 }}>Anyone with the link can watch</span>
+                  </span>
+                  <input type="checkbox" checked={guide.visibility === "public"} onChange={(e) => patchGuide({ visibility: e.target.checked ? "public" : "private" }, 0)} />
+                </label>
+                {guide.visibility === "public" ? (
+                  <>
+                    <div className="share-link">
+                      <input readOnly value={guide.share_url} aria-label="Share link" onFocus={(e) => e.target.select()} />
+                      <button className="primary small" onClick={() => copy(guide.share_url, "Link")}>
+                        Copy
+                      </button>
+                    </div>
+                    <div className="row">
+                      <a className="btn small" href={guide.share_url} target="_blank" rel="noreferrer">
+                        Open ↗
+                      </a>
+                      <span className="badge info">
+                        {guide.view_count} view{guide.view_count === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                    Private: only people in your workspace can open it.
+                  </p>
+                )}
+              </div>
+              {guide.visibility === "public" && (
+                <div className="side-section">
+                  <h4>Embed</h4>
+                  <span className="muted" style={{ fontSize: 13 }}>Paste into Notion, Confluence, a help center or any web page.</span>
+                  <div className="codebox">{guide.embed_code}</div>
+                  <button className="small" style={{ justifySelf: "start" }} onClick={() => copy(guide.embed_code, "Embed code")}>
+                    Copy embed code
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
-        <section className="panel section">
-          <h3>Details</h3>
-          <label className="field">
-            Folder
-            <select value={guide.folder_id ?? ""} onChange={(e) => patchGuide({ folder_id: e.target.value || null }, 0)}>
-              <option value="">No folder</option>
-              {folders.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            App name (helps the AI)
-            <input value={guide.app_name} onChange={(e) => patchGuide({ app_name: e.target.value })} />
-          </label>
-          <label className="field">
-            Language
-            <input value={guide.language} onChange={(e) => patchGuide({ language: e.target.value })} />
-          </label>
-        </section>
-      </aside>
+          {tab === "export" && (
+            <div className="side-body">
+              <div className="side-section">
+                <h4>Written guide</h4>
+                <div className="export-grid">
+                  <a className="btn" href={`/api/guides/${guide.id}/export?format=pdf`}>
+                    <span className="ico">📄</span>PDF<small>Print-ready</small>
+                  </a>
+                  <a className="btn" href={`/api/guides/${guide.id}/export?format=html`}>
+                    <span className="ico">🌐</span>Web page<small>One HTML file</small>
+                  </a>
+                  <a className="btn" href={`/api/guides/${guide.id}/export?format=md`}>
+                    <span className="ico">⌘</span>Markdown<small>Zip with images</small>
+                  </a>
+                  {guide.video_download_url && guide.render_status === "ready" ? (
+                    <a className="btn" href={guide.video_download_url}>
+                      <span className="ico">🎬</span>MP4<small>The video</small>
+                    </a>
+                  ) : (
+                    <button disabled title="Make the video first">
+                      <span className="ico">🎬</span>MP4<small>Make video first</small>
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="side-section">
+                <h4>GIFs</h4>
+                <span className="muted" style={{ fontSize: 13 }}>An animated GIF for each step, with the highlight.</span>
+                <button className="small" style={{ justifySelf: "start" }} disabled={working || gifsPending} onClick={() => render("gifs")}>
+                  {gifsPending ? "Making GIFs…" : "Make GIFs"}
+                </button>
+                {guide.steps.some((s) => s.gif_url) && (
+                  <div className="row">
+                    {guide.steps.map((s, i) =>
+                      s.gif_url ? (
+                        <a key={s.id} className="btn small" href={s.gif_url}>
+                          Step {i + 1}
+                        </a>
+                      ) : null,
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === "details" && (
+            <div className="side-body">
+              <label className="field">
+                Folder
+                <select value={guide.folder_id ?? ""} onChange={(e) => patchGuide({ folder_id: e.target.value || null }, 0)}>
+                  <option value="">No folder</option>
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                App name (helps the AI)
+                <input value={guide.app_name} placeholder="e.g. Salesforce" onChange={(e) => patchGuide({ app_name: e.target.value })} />
+              </label>
+              <label className="field">
+                Language
+                <input value={guide.language} onChange={(e) => patchGuide({ language: e.target.value })} />
+              </label>
+              <span className="faint" style={{ fontSize: 12 }}>Change the language, then “Rewrite all with AI” to translate the text.</span>
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {toast && (
+        <div className={`toast ${toast.error ? "error" : ""}`} role="status">
+          {toast.text}
+          <button onClick={() => setToast(null)} aria-label="Dismiss">
+            ✕
+          </button>
+        </div>
+      )}
     </div>
   );
 }

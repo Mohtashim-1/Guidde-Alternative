@@ -205,7 +205,10 @@ export async function resumeRecording(): Promise<Status> {
 async function status(): Promise<Status> {
   const s = await session();
   const { stepIds } = await getRecordingState();
+  const settings = await getSettings();
   return {
+    connected: !!settings.workspaceToken,
+    workspaceUrl: settings.workspaceUrl,
     recording: s.recording,
     paused: s.paused,
     waitingForVideo: s.waitingForVideo,
@@ -234,6 +237,9 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
       case "resume":
         return resumeRecording();
       case "status":
+        return status();
+      case "connect":
+        await connectWorkspace();
         return status();
       case "recorder-started": {
         const s = await session();
@@ -293,7 +299,47 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   if ((await session()).recording) await inject(tabId);
 });
 
+// ---- One-click connect --------------------------------------------------------------------
+// Opens <workspace>/extension/connect?from=extension. That page (signed in) creates a token and puts
+// it in #guide-recorder-connect; we read it from that tab only, and only on the workspace's origin.
+
+async function connectWorkspace() {
+  const { workspaceUrl } = await getSettings();
+  const base = workspaceUrl.replace(/\/$/, "");
+  const tab = await chrome.tabs.create({ url: `${base}/extension/connect?from=extension` });
+  await chrome.storage.session.set({ connectTab: { id: tab.id, origin: new URL(base).origin } });
+}
+
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (info.status !== "complete" || !tab.url) return;
+  const { connectTab } = await chrome.storage.session.get("connectTab");
+  if (!connectTab || connectTab.id !== tabId) return;
+  const url = new URL(tab.url);
+  if (url.origin !== connectTab.origin || url.pathname !== "/extension/connect") return; // e.g. still on /login
+  const [res] = await chrome.scripting
+    .executeScript({
+      target: { tabId },
+      func: () =>
+        new Promise<string | null>((resolve) => {
+          let tries = 0;
+          const t = setInterval(() => {
+            const el = document.getElementById("guide-recorder-connect");
+            if (el || ++tries > 80) {
+              clearInterval(t);
+              resolve(el?.dataset.token ?? null);
+            }
+          }, 250);
+        }),
+    })
+    .catch(() => [null]);
+  const token = res?.result;
+  if (typeof token !== "string" || !token.startsWith("gt_")) return;
+  const settings = await getSettings();
+  await chrome.storage.local.set({ settings: { ...settings, workspaceUrl: url.origin, workspaceToken: token } });
+  await chrome.storage.session.remove("connectTab");
+});
+
 // Exposed for the end-to-end test (test/e2e.mjs) to drive recording without the popup.
 Object.assign(globalThis, {
-  __guideTest: { startRecording, stopRecording, discardRecording, pauseRecording, resumeRecording, status },
+  __guideTest: { startRecording, stopRecording, discardRecording, pauseRecording, resumeRecording, status, connectWorkspace },
 });

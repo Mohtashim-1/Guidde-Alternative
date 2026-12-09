@@ -38,52 +38,65 @@ export function TokensPanel({ initial, appUrl }: { initial: Token[]; appUrl: str
 
   return (
     <section className="panel section">
-      <h3>Connect the Chrome extension</h3>
-      <ol style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 4 }}>
-        <li>Create a token below and copy it (it is shown only once).</li>
-        <li>
-          In the extension, open <strong>Settings</strong> and paste the workspace URL <code>{appUrl}</code> and the token.
-        </li>
-        <li>Record. When you stop, the guide uploads here automatically.</li>
-      </ol>
-      <div className="row" style={{ flexWrap: "nowrap" }}>
-        <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Token name" />
-        <button className="primary" onClick={create} disabled={!name.trim()}>
-          Create token
-        </button>
-      </div>
-      {fresh && (
-        <div style={{ display: "grid", gap: 6 }}>
-          <span className="muted" style={{ fontSize: 13 }}>
-            Copy this token now. You won&apos;t see it again.
-          </span>
-          <div className="codebox" data-testid="new-token">
-            {fresh}
-          </div>
-          <button className="small" style={{ justifySelf: "start" }} onClick={() => navigator.clipboard.writeText(fresh)}>
-            Copy token
-          </button>
+      <div className="spread">
+        <div>
+          <h3>Chrome extension</h3>
+          <p className="muted" style={{ margin: "4px 0 0", fontSize: 14 }}>
+            Browsers connected to this account. Recordings upload here when you press Stop.
+          </p>
         </div>
-      )}
-      {error && <p className="error">{error}</p>}
+        <a className="btn primary small" href="/extension/connect">
+          Connect a browser
+        </a>
+      </div>
+      {tokens.length === 0 && <p className="muted" style={{ margin: 0, fontSize: 14 }}>No browser connected yet.</p>}
       {tokens.length > 0 && (
-        <div style={{ display: "grid", gap: 6 }}>
+        <div style={{ display: "grid" }}>
           {tokens.map((t) => (
-            <div key={t.id} className="spread" style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
-              <div>
-                <div>{t.name}</div>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  Created {new Date(t.created_at).toLocaleDateString()} ·{" "}
-                  {t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleString()}` : "never used"}
+            <div key={t.id} className="spread" style={{ borderTop: "1px solid var(--border)", padding: "10px 0" }}>
+              <div className="row" style={{ gap: 12 }}>
+                <span style={{ fontSize: 20 }}>🧩</span>
+                <div>
+                  <div style={{ fontWeight: 500 }}>{t.name}</div>
+                  <div className="faint" style={{ fontSize: 12 }}>
+                    Connected {new Date(t.created_at).toLocaleDateString()} ·{" "}
+                    {t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleString()}` : "not used yet"}
+                  </div>
                 </div>
               </div>
-              <button className="small danger" onClick={() => revoke(t.id)}>
-                Revoke
+              <button className="small ghost danger" onClick={() => revoke(t.id)}>
+                Disconnect
               </button>
             </div>
           ))}
         </div>
       )}
+      <details>
+        <summary className="muted" style={{ cursor: "pointer", fontSize: 14 }}>Create a token manually</summary>
+        <div className="stack" style={{ marginTop: 12 }}>
+          <span className="muted" style={{ fontSize: 13 }}>
+            For connecting by hand: paste the workspace URL <code>{appUrl}</code> and the token into the extension’s settings.
+          </span>
+          <div className="row" style={{ flexWrap: "nowrap" }}>
+            <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Token name" />
+            <button className="small" onClick={create} disabled={!name.trim()}>
+              Create token
+            </button>
+          </div>
+          {fresh && (
+            <>
+              <span className="muted" style={{ fontSize: 13 }}>Copy this token now. You won&apos;t see it again.</span>
+              <div className="share-link">
+                <input readOnly value={fresh} data-testid="new-token" onFocus={(e) => e.target.select()} aria-label="New token" />
+                <button className="primary small" onClick={() => navigator.clipboard.writeText(fresh)}>
+                  Copy
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </details>
+      {error && <p className="error">{error}</p>}
     </section>
   );
 }
