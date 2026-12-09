@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Guide Recorder",
+  "version": "0.1.0",
+  "description": "Record a workflow and turn it into a step-by-step guide with AI.",
+  "permissions": ["storage", "unlimitedStorage", "tabs", "scripting", "webNavigation"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Guide Recorder" }
+}

@@ -1,0 +1,36 @@
+# AI server: step-generation API + Kokoro TTS.
+#   docker compose up -d --build                 -> uses an external LLM (LLM_BASE_URL in .env)
+#   docker compose --profile gpu up -d --build   -> also runs gpt-oss on a local GPU via vLLM
+services:
+  ai:
+    build: ./services/ai
+    env_file: .env
+    ports: ["8100:8100"]
+    restart: unless-stopped
+
+  tts:
+    build: ./services/tts
+    environment:
+      SERVICE_API_KEY: ${SERVICE_API_KEY:-}
+      TTS_DEFAULT_VOICE: ${TTS_DEFAULT_VOICE:-af_heart}
+      OMP_NUM_THREADS: ${TTS_THREADS:-4}
+    ports: ["8200:8200"]
+    restart: unless-stopped
+
+  # Self-hosted gpt-oss. 120b needs one 80 GB GPU (H100/A100); 20b fits in 16-24 GB.
+  # When using this, set LLM_BASE_URL=http://vllm:8000/v1 in .env.
+  vllm:
+    profiles: ["gpu"]
+    image: vllm/vllm-openai:latest
+    command: ["--model", "${LLM_MODEL:-openai/gpt-oss-120b}", "--max-model-len", "32768"]
+    ports: ["8000:8000"]
+    volumes: ["hf-cache:/root/.cache/huggingface"]
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }]
+    restart: unless-stopped
+
+volumes:
+  hf-cache:
