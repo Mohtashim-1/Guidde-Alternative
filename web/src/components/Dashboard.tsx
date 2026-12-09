@@ -219,7 +219,7 @@ export function Dashboard({
         {error && <p className="error" style={{ marginBottom: 12 }}>{error}</p>}
 
         {!extensionConnected && (
-          <div className="panel section" style={{ marginBottom: 20, gridTemplateColumns: "auto 1fr auto", alignItems: "center", background: "linear-gradient(135deg,#f4f2ff,#fdf2f8)" }}>
+          <div className="panel section" style={{ marginBottom: 20, gridTemplateColumns: "auto 1fr auto", alignItems: "center", background: "var(--accent-tint)" }}>
             <span style={{ fontSize: 28 }}>🧩</span>
             <div>
               <strong>Connect the Chrome extension to start recording</strong>
