@@ -9,3 +9,9 @@ button { font: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid
 button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; font-weight: 600; }
 button.stop { background: #d93025; border-color: #d93025; color: #fff; font-weight: 600; }
 .hint { font-size: 12px; color: #59636e; margin: 0; }
+.opts { display: grid; gap: 6px; }
+.opt { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.opt.disabled { color: #8c959f; cursor: default; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+button.ghost { border-color: transparent; color: #59636e; }
+.error { color: #d93025; }

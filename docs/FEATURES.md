@@ -5,18 +5,20 @@ video and a written guide, with voiceover.
 
 Status: ✅ built · 🟡 in progress · ⬜ not started
 
-## Phase 1: MVP (the core loop)
+## Phase 1: MVP (the core loop) ✅
 
-The hard and valuable part is items 1–3: capture, AI step generation and voiceover. A working
-pipeline from extension to narrated MP4 is already a usable product.
+The whole loop works end to end: record in Chrome → upload → edit in the web app → render a
+narrated MP4 → share. Tested with real Chrome, gpt-oss-120b, Kokoro, Postgres and S3 storage.
 
-### 1. Capture (Chrome extension) 🟡 (`extension/`)
+### 1. Capture (Chrome extension) ✅ (`extension/`)
 - ✅ Step recording: clicks, typing, dropdowns, Enter, typed navigations, with DOM details.
 - ✅ Screenshot per step with highlight position; password/card fields blurred.
-- ✅ Review page: generate text with AI, edit, play voiceover, export JSON.
-- ⬜ Record a tab, window or the full screen, with an optional webcam bubble and microphone.
-- ⬜ Pause, resume and discard controls.
-- ⬜ Record inside iframes.
+- ✅ Record a tab, window or the full screen (browser picker), with optional microphone and webcam.
+  Step timestamps line up with the video.
+- ✅ Pause, resume and discard. Paused time is cut from both the video and the step timeline.
+- ✅ Record inside iframes, including cross-origin ones (highlight positions are mapped to the page).
+- ✅ Upload to the workspace when you press Stop (needs an extension token from the web app's Settings).
+- ✅ Local review page: generate text with AI, edit, play voiceover, export JSON (works without the web app).
 
 The DOM details matter most: they decide how good the AI step text is. See the input format in
 [AI_SERVER.md](AI_SERVER.md#input-format-what-the-extension-must-send).
@@ -33,27 +35,31 @@ The DOM details matter most: they decide how good the AI step text is. See the i
 - Turn narration text into speech with Kokoro-82M (16 voices, 7 languages).
 - Return the clip length so each step's video segment can match its narration.
 
-### 4. Editor ⬜
-- Step list: reorder, delete, merge, split.
-- Edit step text, then regenerate the voiceover for that step.
-- Annotations: highlight box, arrow, click ripple, zoom/pan onto the clicked element.
-- Trim each step.
-- Intro and outro slides.
+### 4. Editor ✅ (`web/`, `/guides/:id`)
+- ✅ Step list: reorder (drag and drop or arrows), delete, merge, split.
+- ✅ Edit step text with autosave; rewrite one step with AI; preview its voiceover.
+- ✅ Annotations per step: highlight box, arrow, click ripple, zoom onto the clicked element.
+- ✅ Trim: step length for screenshot steps, start/end for screen-recording steps.
+- ✅ Intro and outro slides, brand colour, voice, language, and voice source
+  (AI voice, your recorded microphone, or none).
 
-### 5. Rendering and export ⬜
-- Render MP4 on the server with FFmpeg (or Remotion for templates).
-- Export the written guide as a web page, PDF or Markdown.
-- GIF export for each step.
+### 5. Rendering and export ✅ (`services/worker`, `web/`)
+- ✅ MP4 rendered on the server with FFmpeg (1080p, H.264 + AAC), with chapters and a thumbnail.
+  Uses the screen recording when there is one, screenshots otherwise; webcam bubble optional.
+- ✅ Export the written guide as a web page (single HTML file), PDF or Markdown (zip with images).
+- ✅ GIF for each step.
 
-### 6. Sharing ⬜
-- Public or private share links with a hosted player.
-- Embed code (iframe) for docs, Notion and help centers.
-- Basic view counts.
+### 6. Sharing ✅
+- ✅ Private (workspace members) or public share links with a hosted player and chapters.
+- ✅ Embed code (iframe) for docs, Notion and help centers.
+- ✅ View counts (one view per viewer per day).
 
-### 7. Accounts and storage ⬜
-- Sign-in (email, Google).
-- Workspaces and folders.
-- Video and screenshot storage in Cloudflare R2.
+### 7. Accounts and storage ✅
+- ✅ Sign-in with email and password. Google sign-in is built in and turns on when
+  `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are set (not yet tried with real Google credentials).
+- ✅ Workspaces (one per user for now) and folders.
+- ✅ Storage over the S3 API: SeaweedFS locally, Cloudflare R2 in production by setting the `S3_*`
+  variables (R2 itself not yet tried).
 
 ## Phase 2: Making it competitive ⬜
 

@@ -119,7 +119,7 @@ try {
   if (!SKIP_AI) {
     await review.click("button.primary");
     await review.waitForFunction(
-      () => !document.querySelector("button.primary")?.textContent?.includes("Generating"),
+      () => !document.querySelector("button.primary")?.textContent?.includes("Working"),
       { timeout: 180_000 },
     );
     const status = await review.$eval("#status", (e) => e.textContent);

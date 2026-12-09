@@ -74,6 +74,10 @@ export interface GuideMeta {
 }
 
 export interface Settings {
+  /** Web app URL and extension token (Settings page of the web app). When set, recordings upload there. */
+  workspaceUrl: string;
+  workspaceToken: string;
+  // Used only by the local review page when no workspace is connected.
   aiUrl: string;
   ttsUrl: string;
   serviceApiKey: string;
@@ -83,6 +87,8 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  workspaceUrl: "http://localhost:3100",
+  workspaceToken: "",
   aiUrl: "http://localhost:8100",
   ttsUrl: "http://localhost:8200",
   serviceApiKey: "",
@@ -91,14 +97,38 @@ export const DEFAULT_SETTINGS: Settings = {
   voice: "af_heart",
 };
 
-// Messages between content script / UI and the background service worker.
+export interface RecordOptions {
+  video: boolean; // screen / window / tab video via the browser's picker
+  mic: boolean;
+  camera: boolean;
+}
+
+export const DEFAULT_OPTIONS: RecordOptions = { video: false, mic: false, camera: false };
+
+// Messages between content script / UI / recorder page and the background service worker.
 export type Message =
   | { type: "action"; payload: CapturedAction }
-  | { type: "start" }
+  | { type: "start"; options?: RecordOptions }
   | { type: "stop" }
-  | { type: "status" };
+  | { type: "discard" }
+  | { type: "pause" }
+  | { type: "resume" }
+  | { type: "status" }
+  // recorder page -> background
+  | { type: "recorder-started"; at: number }
+  | { type: "recorder-ended" } // user clicked the browser's "Stop sharing"
+  | { type: "recorder-failed"; error: string }
+  | { type: "recorder-done" }
+  // background -> recorder page
+  | { type: "recorder-stop"; discard: boolean }
+  | { type: "recorder-pause" }
+  | { type: "recorder-resume" };
 
 export interface Status {
   recording: boolean;
+  paused: boolean;
+  waitingForVideo: boolean; // recorder window open, user hasn't picked what to share yet
+  video: boolean;
   stepCount: number;
+  error?: string;
 }

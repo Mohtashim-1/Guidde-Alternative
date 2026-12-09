@@ -1,24 +1,43 @@
 # Guide generator
 
-A Chrome extension and two services that turn a recorded browser workflow into a narrated step-by-step guide.
+Record a workflow in Chrome and get an AI-written step-by-step guide and a narrated video, with an editor, exports and share links.
 
 **Docs:** [Features & roadmap](docs/FEATURES.md) · [Tech stack](docs/TECH_STACK.md) · [AI server details](docs/AI_SERVER.md)
 
-| Service | Port | What it does |
+| Part | Port | What it does |
 |---|---|---|
+| `web/` | 3100 | Next.js app: accounts, workspaces, folders, editor, exports (PDF/HTML/Markdown), share pages, embed player |
+| `services/worker` | — | Render worker: MP4 videos and per-step GIFs with FFmpeg. See [services/worker/README.md](services/worker/README.md) |
 | `services/ai` | 8100 | Recorded clicks/inputs → step titles, descriptions, narration, guide title (gpt-oss or any OpenAI-compatible LLM) |
 | `services/tts` | 8200 | Narration text → WAV voiceover (Kokoro-82M, Apache-2.0, runs on CPU) |
-| `extension/` | — | Chrome extension: records the workflow, review page, export. See [extension/README.md](extension/README.md) |
+| `extension/` | — | Chrome extension: records steps, screen video, mic and webcam; uploads to the web app. See [extension/README.md](extension/README.md) |
+| `postgres`, `s3` | 5442, 9100 | Postgres 16 and SeaweedFS (S3 API) for local development; use Cloudflare R2 in production |
 
 ## Run
 
 ```bash
-cp .env.example .env          # set LLM_BASE_URL / LLM_API_KEY
-docker compose up -d --build                  # LLM from a provider (Groq, OpenRouter, ...)
+cp .env.example .env          # set LLM_BASE_URL / LLM_API_KEY (and APP_URL, S3_*, GOOGLE_* for production)
+docker compose up -d --build                  # LLM from a provider (Groq, OpenRouter, ...) or your own server
 docker compose --profile gpu up -d --build    # also run gpt-oss locally on a GPU via vLLM
 ```
 
+Then:
+
+1. Open http://localhost:3100 and create an account. The database schema is applied when the web container starts.
+2. Build and load the extension ([extension/README.md](extension/README.md)).
+3. In the web app go to **Settings → Extension tokens**, create a token and paste it, with the
+   workspace URL, into the extension's review page under **Connect your workspace**.
+4. Record. When you press **Stop**, the recording uploads and the editor opens.
+
 If Docker Desktop is installed but not running, use the system engine: `docker --context default compose up -d --build`.
+
+### Develop without Docker for the web app
+
+```bash
+docker compose up -d postgres s3 ai tts
+cd web && npm install && npm run migrate && npm run dev        # http://localhost:3100
+cd services/worker && uv run --python 3.12 python -m worker.main
+```
 
 ## API
 
@@ -75,11 +94,17 @@ Speed on CPU is roughly real time (about 4 s of compute for 3.5 s of audio on th
 
 Set `SERVICE_API_KEY` in `.env` and both services require `Authorization: Bearer <key>`. Don't expose these ports publicly without it.
 
-## Develop
+## Tests
 
 ```bash
-cd services/ai && uv run --python 3.12 --group dev pytest
+cd services/ai && uv run --python 3.12 --group dev pytest       # AI service
+cd services/worker && uv run --python 3.12 --group dev pytest   # render worker (RUN_INTEGRATION=1 for the FFmpeg test)
+cd web && npm run build && npm start & BASE_URL=http://localhost:3100 npm test   # web API, against a running app
+cd extension && npm test && npm run test:e2e && node test/e2e-phase1.mjs          # extension, in real Chrome
 ```
+
+`test/e2e-phase1.mjs` covers iframes, pause/resume, discard, screen + mic + webcam recording (Chrome's
+fake devices) and the upload to the web app.
 
 ## Choosing the LLM
 

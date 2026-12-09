@@ -1,7 +1,8 @@
 # Guide Recorder (Chrome extension)
 
-Records a workflow as steps (action + DOM details + screenshot), then generates guide text
-with the AI service and plays voiceovers with the TTS service.
+Records a workflow as steps (action + DOM details + screenshot), optionally with screen video,
+microphone and webcam, and uploads it to the web app. Without a web app it can still generate
+guide text and voiceovers on its local review page.
 
 ## Install (developer mode)
 
@@ -14,16 +15,28 @@ npm run build          # or: npm run watch
 Then open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick `extension/dist`.
 After code changes, run the build again and click the reload icon on the extension card.
 
-The AI and TTS services must be running (`docker compose up -d` in the repo root). Their URLs
-are in the review page's **Settings** (defaults `http://localhost:8100` and `http://localhost:8200`).
+## Connect to your workspace
+
+In the web app open **Settings → Extension tokens** and create a token. In the extension's review
+page (icon → **Open last recording**, or after any recording) open **Connect your workspace**, enter
+the workspace URL (default `http://localhost:3100`) and the token, and click **Test connection**.
 
 ## Use
 
-1. Click the extension icon → **Start recording**. A red badge counts steps.
-2. Click through the workflow. Each click, typed field, dropdown choice and Enter press becomes a step.
-3. Click the icon → **Stop recording**. The review page opens.
-4. **Generate with AI** writes titles, descriptions and narration. Edit anything; it saves automatically.
-5. **▶ Voiceover** plays a step's narration. **Export JSON** downloads everything for the render worker.
+1. Click the extension icon. Optionally tick **Record screen video**, then **Microphone** and/or
+   **Webcam bubble**. Click **Start recording**.
+2. With video on, a small recorder window opens: click **Choose what to record** and pick a tab,
+   window or screen. The window minimizes; keep it open while recording.
+3. Click through the workflow. Each click, typed field, dropdown choice and Enter press becomes a step.
+   The badge shows the step count (`II` while paused).
+4. Icon → **Pause** / **Resume**, **Stop**, or **Discard recording**. Stopping the browser's
+   "sharing" bar or closing the recorder window also stops.
+5. When you stop, the review page opens. With a workspace connected it uploads straight away and
+   opens the editor. Otherwise you can **Generate with AI**, edit, play voiceovers, **Upload to
+   workspace** later, or **Export JSON**.
+
+Without a workspace the review page calls the AI and TTS services directly. Their URLs are in its
+**Settings** (defaults `http://localhost:8100` and `http://localhost:8200`).
 
 ## What gets recorded
 
@@ -42,12 +55,19 @@ the element's position for the highlight box, and a JPEG screenshot.
 blurred during recording. Other typed text is not saved as text but **is visible in screenshots**,
 as in any screen recorder.
 
-## Limits (MVP)
+Video is stored in the extension's IndexedDB in 1-second chunks until it's uploaded, so a crash
+loses at most the last second. Starting a new recording replaces the previous one.
 
-- Screenshots only, no screen video yet.
+**Iframes:** steps inside iframes (also cross-origin) are recorded. Each frame passes the action to its
+parent, which shifts the highlight by the iframe's position, so the box lands in the right place on
+the screenshot. The step keeps the top page's URL and title.
+
+## Limits
+
 - Chrome allows about 2 screenshots per second, so very fast clicking delays later screenshots.
-- Elements inside iframes are not recorded yet.
 - Pages Chrome protects (`chrome://`, Chrome Web Store) can't be recorded.
+- Screenshots are of the visible tab. If you record a different window or screen as video, the
+  video shows that, while the steps still come from the browser tab you click in.
 
 ## Tests
 
@@ -55,6 +75,8 @@ as in any screen recorder.
 npm test              # unit tests for DOM extraction (jsdom)
 npm run test:e2e      # real Chrome: records a workflow, checks storage, generates via the AI service
 SKIP_AI=1 npm run test:e2e   # recording only, no AI service needed
+node test/e2e-phase1.mjs     # iframes, pause/resume, discard, video + mic + webcam, upload (web app on :3100)
+SKIP_UPLOAD=1 node test/e2e-phase1.mjs   # without the web app
 ```
 
 The e2e test uses `/usr/bin/google-chrome` (override with `CHROME_PATH`).

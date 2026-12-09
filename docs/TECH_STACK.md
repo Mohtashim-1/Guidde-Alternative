@@ -6,31 +6,29 @@ Goal: low cost to start (about $5–10/month plus AI usage), self-hostable, no v
 
 | Layer | Choice | Cost to start |
 |---|---|---|
-| Chrome extension | Manifest V3 + TypeScript + Vite (CRXJS plugin) | Free |
-| Web app / editor | Next.js + React + Tailwind + shadcn/ui | — |
-| Frontend hosting | Cloudflare Pages (Vercel is fine while prototyping) | Free |
-| Backend API | Next.js API routes or Hono | Free tier |
-| Database | Postgres on Supabase or Neon | Free tier |
-| Auth | Supabase Auth or Better Auth | Free |
-| Video / screenshot storage | Cloudflare R2 | Free up to 10 GB, no egress fees |
+| Chrome extension | Manifest V3 + TypeScript, bundled with esbuild | Free |
+| Web app / editor | Next.js 16 (App Router) + React 19, plain CSS | — |
+| Hosting | The web app's Docker image on the same VPS as the worker (or Vercel/Cloudflare while prototyping) | — |
+| Backend API | Next.js route handlers | — |
+| Database | Postgres (any: own container, Neon or Supabase free tier) | Free tier |
+| Auth | Built in: email + password (scrypt), session cookies, Google OAuth, extension tokens | Free |
+| Video / screenshot storage | Cloudflare R2 (SeaweedFS locally; any S3-compatible store works) | Free up to 10 GB, no egress fees |
 | CDN | Cloudflare, in front of R2 | Free |
 | AI step text | gpt-oss-120b, any OpenAI-compatible endpoint (`services/ai`) | Pay per use or own GPU |
 | Voiceover | Kokoro-82M on CPU (`services/tts`) | Runs on the VPS |
 | Render worker | FFmpeg in Docker on a VPS (Hetzner ~€4/mo, Railway, Fly.io) | ~$5/mo |
-| Job queue | BullMQ + Redis (Upstash free tier) or Cloudflare Queues | Free tier |
-| Video player | `<video>` with a custom UI, or Plyr / Video.js | Free |
+| Job queue | A Postgres table (`render_jobs`, `FOR UPDATE SKIP LOCKED`): no Redis needed | Free |
+| Video player | `<video>` with chapters | Free |
 
 ## Architecture
 
 ```
-Chrome extension ──upload──► R2 (raw recording, screenshots, click events JSON)
-        │
-        ▼
-   Next.js API ──► Postgres (guides, steps)
-        │
-        ├──► AI service (gpt-oss)  → step titles, descriptions, narration
-        ├──► TTS service (Kokoro)  → voiceover WAV → R2
-        └──► Queue → FFmpeg worker → final MP4 → R2
+Chrome extension ──upload──► Next.js API ──► R2 (screen/webcam WebM, screenshots)
+                                   │       └──► Postgres (users, workspaces, guides, steps, render_jobs)
+                                   │
+                                   ├──► AI service (gpt-oss)  → step titles, descriptions, narration
+                                   ├──► TTS service (Kokoro)  → voiceover previews
+                                   └──► render_jobs ──► FFmpeg worker ──► TTS ──► MP4, GIFs → R2
                                                  │
 Viewers ◄──────────── Cloudflare CDN ◄───────────┘
 ```

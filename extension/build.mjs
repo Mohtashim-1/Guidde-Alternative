@@ -15,6 +15,7 @@ const options = {
     content: "src/content.ts",
     popup: "src/popup.ts",
     review: "src/review.ts",
+    recorder: "src/recorder.ts",
   },
   bundle: true,
   format: "iife", // content scripts injected via chrome.scripting can't be ES modules

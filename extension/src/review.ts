@@ -1,9 +1,10 @@
 // Review page: see recorded steps, generate text with AI, edit, hear the voiceover, export.
 
-import { generateGuide, speak } from "./api";
+import { checkWorkspace, generateGuide, speak, uploadGuide } from "./api";
 import { deleteStep, getMeta, getSettings, getSteps, saveMeta, saveSettings, saveStep, saveSteps } from "./storage";
 import type { GuideMeta, Settings, StoredStep } from "./types";
 import { h, nodes } from "./ui";
+import { getMeta as getVideoMeta, getVideo, type VideoMeta } from "./videoStore";
 
 const app = document.getElementById("app")!;
 let steps: StoredStep[] = [];
@@ -13,6 +14,8 @@ let busy = false;
 let statusText = "";
 let statusError = false;
 let audio: HTMLAudioElement | null = null;
+let video: { meta: VideoMeta | null; screen: Blob | null; camera: Blob | null } = { meta: null, screen: null, camera: null };
+let uploadedUrl = "";
 
 function setStatus(text: string, error = false) {
   statusText = text;
@@ -175,6 +178,86 @@ function settingsPanel(): HTMLElement {
   );
 }
 
+function workspacePanel(): HTMLElement {
+  const connected = !!settings.workspaceToken;
+  const field = (key: "workspaceUrl" | "workspaceToken", labelText: string, type = "text") =>
+    h(
+      "label",
+      { text: labelText },
+      h("input", {
+        type,
+        value: settings[key],
+        placeholder: key === "workspaceToken" ? "gt_…  (web app → Settings → Extension tokens)" : "",
+        onchange: async (e: Event) => {
+          settings = { ...settings, [key]: (e.target as HTMLInputElement).value.trim() };
+          await saveSettings(settings);
+          render();
+        },
+      }),
+    );
+  return h(
+    "details",
+    { class: "settings", open: !connected },
+    h("summary", { text: connected ? "Workspace: connected" : "Connect your workspace (to upload, edit, render video and share)" }),
+    h(
+      "div",
+      { class: "grid" },
+      field("workspaceUrl", "Workspace URL"),
+      field("workspaceToken", "Extension token", "password"),
+    ),
+    h(
+      "div",
+      { class: "row", style: "margin-top:10px" },
+      h("button", {
+        text: "Test connection",
+        disabled: !settings.workspaceToken,
+        onclick: async () => {
+          setStatus("Checking…");
+          try {
+            setStatus(`Connected as ${await checkWorkspace(settings)}.`);
+          } catch (e) {
+            setStatus((e as Error).message, true);
+          }
+        },
+      }),
+    ),
+  );
+}
+
+async function upload() {
+  if (busy || !steps.length) return;
+  if (!settings.workspaceToken) return setStatus("Add your workspace URL and extension token first.", true);
+  busy = true;
+  render();
+  try {
+    const url = await uploadGuide(
+      settings,
+      {
+        steps,
+        meta,
+        recording: video.screen,
+        camera: video.camera,
+        recordingHasAudio: !!video.meta?.hasAudio,
+      },
+      (f) => setStatus(`Uploading… ${Math.round(f * 100)}%`),
+    );
+    uploadedUrl = url;
+    statusText = "Uploaded. Opening the editor…";
+    statusError = false;
+    location.href = url;
+  } catch (e) {
+    statusText = (e as Error).message;
+    statusError = true;
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+function sizeText(b: Blob | null) {
+  return b ? `${(b.size / 1_048_576).toFixed(1)} MB` : "";
+}
+
 async function generate() {
   if (busy || !steps.length) return;
   busy = true;
@@ -235,14 +318,32 @@ function render() {
         { class: "toolbar" },
         h("button", {
           class: "primary",
-          text: busy ? "Generating…" : meta ? "Regenerate with AI" : "Generate with AI",
+          text: busy ? "Working…" : meta ? "Regenerate with AI" : "Generate with AI",
           disabled: busy || !steps.length,
           onclick: generate,
         }),
+        h("button", {
+          class: settings.workspaceToken ? "primary" : "",
+          text: busy ? "Working…" : "Upload to workspace",
+          disabled: busy || !steps.length,
+          onclick: upload,
+        }),
         h("button", { text: "Export JSON", disabled: !steps.length, onclick: exportBundle }),
+        uploadedUrl && h("a", { href: uploadedUrl, text: "Open in editor" }),
         h("span", { id: "status", class: statusError ? "status error" : "status", text: statusText }),
       ),
+      (video.screen || video.camera) &&
+        h("div", {
+          class: "raw",
+          text: [
+            video.screen && `Screen video ${sizeText(video.screen)}${video.meta?.hasAudio ? " with microphone" : ""}`,
+            video.camera && `webcam ${sizeText(video.camera)}`,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        }),
     ),
+    workspacePanel(),
     settingsPanel(),
     meta && metaCard(meta),
     ...(steps.length ? steps.map(stepCard) : [h("div", { class: "empty", text: "No steps recorded yet. Use the extension button to start recording." })]),
@@ -252,5 +353,12 @@ function render() {
 
 (async () => {
   [steps, meta, settings] = await Promise.all([getSteps(), getMeta(), getSettings()]);
+  const [vmeta, screen, camera] = await Promise.all([getVideoMeta(), getVideo("screen"), getVideo("camera")]);
+  video = { meta: vmeta, screen, camera };
   render();
+  // Opened by "Stop" with a workspace connected: upload straight away.
+  if (new URLSearchParams(location.search).get("upload") === "1" && settings.workspaceToken && steps.length) {
+    history.replaceState(null, "", location.pathname); // a reload shouldn't upload twice
+    await upload();
+  }
 })();

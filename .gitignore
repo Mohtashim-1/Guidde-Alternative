@@ -7,3 +7,6 @@ node_modules/
 *.wav
 dist/
 .vitest/
+.next/
+*.tsbuildinfo
+next-env.d.ts

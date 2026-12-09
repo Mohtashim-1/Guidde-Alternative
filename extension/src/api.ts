@@ -79,3 +79,93 @@ export async function speak(s: Settings, text: string): Promise<Blob> {
   if (!r.ok) throw new Error(`TTS service: ${await errorText(r)}`);
   return r.blob();
 }
+
+// ---- Web workspace (web/) ------------------------------------------------------------------
+
+const base = (s: Settings) => s.workspaceUrl.replace(/\/$/, "");
+
+/** Checks the workspace URL + extension token. Returns the signed-in user's email. */
+export async function checkWorkspace(s: Settings): Promise<string> {
+  const r = await fetch(`${base(s)}/api/me`, { headers: { authorization: `Bearer ${s.workspaceToken}` } });
+  if (!r.ok) throw new Error(r.status === 401 ? "The token was not accepted" : `Workspace: ${await errorText(r)}`);
+  const body = await r.json();
+  return body.user?.email ?? "connected";
+}
+
+function dataUrlToBlob(url: string): Blob {
+  const [head, b64] = url.split(",", 2);
+  const mime = /data:([^;]+)/.exec(head)?.[1] ?? "image/jpeg";
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+export interface UploadInput {
+  steps: StoredStep[];
+  meta: GuideMeta | null;
+  recording: Blob | null;
+  camera: Blob | null;
+  recordingHasAudio: boolean;
+}
+
+/** Uploads the recording to the workspace. Resolves with the editor URL of the new guide. */
+export function uploadGuide(s: Settings, input: UploadInput, onProgress: (fraction: number) => void): Promise<string> {
+  const form = new FormData();
+  const guide = {
+    app_name: s.appName || undefined,
+    language: s.language || undefined,
+    voice: s.voice || undefined,
+    recording_has_audio: !!input.recording && input.recordingHasAudio,
+    meta: input.meta
+      ? {
+          title: input.meta.title,
+          summary: input.meta.summary,
+          intro_narration: input.meta.intro_narration,
+          outro_narration: input.meta.outro_narration,
+        }
+      : null,
+    steps: input.steps.map((st) => ({
+      client_id: st.id,
+      action: st.action,
+      timestamp_ms: Math.round(st.timestamp_ms),
+      url: st.url,
+      page_title: st.page_title,
+      element: st.element,
+      value: st.value,
+      key: st.key,
+      highlight: st.highlight,
+      generated: st.generated,
+      fallback: st.fallback,
+    })),
+  };
+  form.append("guide", JSON.stringify(guide));
+  for (const st of input.steps) {
+    if (st.screenshot) form.append(`screenshot:${st.id}`, dataUrlToBlob(st.screenshot), `${st.id}.jpg`);
+  }
+  if (input.recording) form.append("recording", input.recording, "recording.webm");
+  if (input.camera) form.append("camera", input.camera, "camera.webm");
+
+  // XHR rather than fetch: fetch has no upload progress.
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${base(s)}/api/guides`);
+    xhr.setRequestHeader("authorization", `Bearer ${s.workspaceToken}`);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onerror = () => reject(new Error(`Could not reach the workspace at ${base(s)}`));
+    xhr.onload = () => {
+      let body: { url?: string; id?: string; error?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        /* non-JSON error page */
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body.id) {
+        resolve(`${base(s)}/guides/${body.id}`); // the URL the user can reach, not the server's APP_URL
+      } else {
+        reject(new Error(`Upload failed (${xhr.status}): ${body.error ?? xhr.responseText.slice(0, 200)}`));
+      }
+    };
+    xhr.send(form);
+  });
+}
