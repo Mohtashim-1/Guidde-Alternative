@@ -116,7 +116,7 @@ export type Message =
   | { type: "status" }
   | { type: "connect" } // open the web app's connect page and pick up a token from it
   // recorder page -> background
-  | { type: "recorder-started"; at: number }
+  | { type: "recorder-started"; at: number; warnings?: string[] }
   | { type: "recorder-ended" } // user clicked the browser's "Stop sharing"
   | { type: "recorder-failed"; error: string }
   | { type: "recorder-done" }
@@ -134,4 +134,5 @@ export interface Status {
   error?: string;
   connected: boolean; // a workspace token is saved
   workspaceUrl: string;
+  warnings: string[]; // e.g. microphone blocked; shown while recording
 }

@@ -22,6 +22,7 @@ interface Session {
   targetWindowId?: number;
   recorderWindowId?: number;
   error?: string;
+  warnings?: string[];
 }
 
 const local = () => chrome.storage.local;
@@ -118,6 +119,7 @@ export async function startRecording(options: RecordOptions = DEFAULT_OPTIONS): 
   await clearRecording();
   await clearVideo();
   await local().set({ frameNonce: crypto.randomUUID() });
+  await setSession({ warnings: [] });
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   await setSession({
     options,
@@ -215,6 +217,7 @@ async function status(): Promise<Status> {
     video: s.options.video,
     stepCount: stepIds.length,
     error: s.error,
+    warnings: s.recording || s.waitingForVideo ? (s.warnings ?? []) : [],
   };
 }
 
@@ -242,7 +245,7 @@ chrome.runtime.onMessage.addListener((msg: Message, sender, sendResponse) => {
         await connectWorkspace();
         return status();
       case "recorder-started": {
-        const s = await session();
+        const s = await setSession({ warnings: msg.warnings ?? [] });
         // Move the recorder out of the way and go back to the page being recorded.
         if (s.recorderWindowId !== undefined) await chrome.windows.update(s.recorderWindowId, { state: "minimized" }).catch(() => {});
         await beginTimeline(msg.at);

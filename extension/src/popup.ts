@@ -87,6 +87,9 @@ function renderRecorder(s: Status, offline = false) {
           h("span", { text: statusLine }),
         ),
       s.error && !active && h("p", { class: "error", text: s.error }),
+      s.recording &&
+        s.warnings.length > 0 &&
+        h("div", { class: "warn" }, ...s.warnings.map((w) => h("p", { text: w })), h("button", { class: "link small", text: "Open permission settings", onclick: openPermissions })),
       !active &&
         h(
           "div",
@@ -137,6 +140,10 @@ async function act(type: "start" | "stop" | "pause" | "resume" | "connect") {
 function openReview() {
   chrome.tabs.create({ url: chrome.runtime.getURL("review.html") });
   window.close();
+}
+
+function openPermissions() {
+  openUrl(`chrome://settings/content/siteDetails?site=${encodeURIComponent(`chrome-extension://${chrome.runtime.id}`)}`);
 }
 
 function openUrl(url: string) {

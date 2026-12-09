@@ -85,8 +85,9 @@ function init() {
   window.__guideRecorder = state;
   setBlur(true);
   chrome.storage.local.get(["frameNonce", "recording"]).then((v) => {
-    frameNonce = v.frameNonce;
-    state.active = !!v.recording; // injected while paused -> stay quiet until resumed
+    // v can be missing in a script left behind by an extension reload.
+    frameNonce = v?.frameNonce;
+    state.active = !!v?.recording; // injected while paused -> stay quiet until resumed
     setBlur(state.active);
   });
   listenForChildFrames(state);
@@ -193,8 +194,8 @@ function init() {
 if (window.__guideRecorder) {
   const st = window.__guideRecorder;
   chrome.storage.local.get(["recording", "frameNonce"]).then((v) => {
-    frameNonce = v.frameNonce ?? frameNonce;
-    st.active = !!v.recording;
+    frameNonce = v?.frameNonce ?? frameNonce;
+    st.active = !!v?.recording;
     setBlur(st.active);
   });
 } else {
