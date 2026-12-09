@@ -58,6 +58,7 @@ function render(s: Status) {
         ),
       active && h("button", { class: "ghost", text: "Discard recording", onclick: discard }),
       !active && s.stepCount > 0 && h("button", { text: "Open last recording", onclick: openReview }),
+      !active && h("button", { class: "ghost", text: "Settings · connect workspace", onclick: openReview }),
       h("p", {
         class: "hint",
         text: s.recording
