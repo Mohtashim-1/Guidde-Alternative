@@ -1,3 +1,4 @@
+import { generateForGuide } from "@/lib/generate";
 import { randomUUID } from "node:crypto";
 import { authenticate, HttpError } from "@/lib/auth";
 import { sql } from "@/lib/db";
@@ -101,5 +102,17 @@ export const POST = route(async (req: Request) => {
     }
   });
 
-  return json({ id: guideId, url: `${env.appUrl}/guides/${guideId}` }, 201);
+  // Recorded straight from the extension (no text yet): write it now, so the editor opens with
+  // titles and narration ready for the voiceover. If the AI service is down the guide still uploads.
+  let generated = false;
+  if (!input.steps.some((s) => s.generated?.title || s.generated?.narration)) {
+    try {
+      await generateForGuide({ id: guideId, language: input.language || "English", app_name: input.app_name ?? "" });
+      generated = true;
+    } catch (e) {
+      console.warn(`[upload] AI text generation failed for ${guideId}:`, e);
+    }
+  }
+
+  return json({ id: guideId, url: `${env.appUrl}/guides/${guideId}`, generated }, 201);
 });
