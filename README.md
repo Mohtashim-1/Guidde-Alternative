@@ -115,3 +115,4 @@ fake devices) and the upload to the web app.
 | gpt-oss-120b self-hosted (80 GB GPU) | When volume keeps a GPU busy |
 
 All three use the same code. Only `LLM_BASE_URL` and `LLM_MODEL` change.
+# Guidde-Alternative
