@@ -1,43 +1,96 @@
-# Guide generator
+# Guide Recorder
 
-Record a workflow in Chrome and get an AI-written step-by-step guide and a narrated video, with an editor, exports and share links.
+**Record a workflow in Chrome once. Get a step-by-step written guide and a narrated how-to video, written by AI.**
 
-**Docs:** [Features & roadmap](docs/FEATURES.md) · [Tech stack](docs/TECH_STACK.md) · [AI server details](docs/AI_SERVER.md)
+Open source and self-hosted. Every model it uses has an open licence (gpt-oss, Kokoro TTS), so it can run on your own servers without per-seat fees.
+
+![Guide editor with the rendered video, chapters and step list](docs/screenshots/editor.png)
+
+## What it does
+
+1. **Record.** Click *Start recording* in the Chrome extension and do the task as usual. It captures every click, input and page change, takes a screenshot of each step, and can record the screen, your microphone and a webcam bubble.
+2. **AI writes the guide.** When you press *Stop*, the recording uploads. An LLM writes a title, a description and a voiceover line for each step, plus an intro and an outro.
+3. **Edit.** Fix any text, reorder, merge or split steps, add highlights, arrows, click ripples and zooms, then pick a voice and a brand colour.
+4. **Render and share.** The server renders a 1080p MP4 with AI narration and chapters. Share it with a link, embed it, or export the guide as PDF, HTML or Markdown.
+
+| Library | Recorder extension |
+|---|---|
+| ![Guide library](docs/screenshots/library.png) | ![Chrome extension popup](docs/screenshots/extension.png) |
+
+Light and dark themes follow the system setting, or can be switched in the app:
+
+![Editor in dark mode](docs/screenshots/editor-dark.png)
+
+## Features
+
+- **Capture:** clicks, typing, dropdowns and navigation, with DOM details; iframes, including cross-origin ones; tab, window or full-screen video; pause, resume and discard. Password and card fields are blurred.
+- **AI text:** step titles, descriptions and narration from gpt-oss-120b, or any OpenAI-compatible LLM. Typed values, passwords, tokens and emails are removed before anything reaches the model. If the LLM fails, template text is used, so a guide is always produced.
+- **AI voiceover:** Kokoro-82M (Apache-2.0) on CPU, with 16 voices in 7 languages. You can also use your own recorded voice.
+- **Editor:** autosave; rewrite one step or the whole guide with AI; annotations; trimming; intro and outro slides; brand colour; a steps rail that copes with 100+ steps.
+- **Video:** rendered on the server with FFmpeg as H.264/AAC 1080p, with chapters and a thumbnail. The chapter list follows playback.
+- **Export:** PDF, a single-file HTML page, Markdown (a zip with images), MP4, and a GIF for each step.
+- **Sharing:** private (workspace members) or public links, a hosted player, iframe embeds and view counts.
+- **Accounts:** email and password sign-in, with Google sign-in when configured; workspaces and folders; storage on any S3 API (SeaweedFS locally, Cloudflare R2 in production).
+
+The full list and roadmap are in [docs/FEATURES.md](docs/FEATURES.md).
+
+## How it fits together
+
+```
+Chrome extension ──upload──▶ web (Next.js, :3100) ──▶ Postgres + S3 storage
+                                 │
+                                 ├──▶ ai  (:8100)  recorded steps → titles, descriptions, narration
+                                 └──▶ worker       narration → tts (:8200) → FFmpeg → MP4, GIFs
+```
 
 | Part | Port | What it does |
 |---|---|---|
-| `web/` | 3100 | Next.js app: accounts, workspaces, folders, editor, exports (PDF/HTML/Markdown), share pages, embed player |
-| `services/worker` | — | Render worker: MP4 videos and per-step GIFs with FFmpeg. See [services/worker/README.md](services/worker/README.md) |
-| `services/ai` | 8100 | Recorded clicks/inputs → step titles, descriptions, narration, guide title (gpt-oss or any OpenAI-compatible LLM) |
-| `services/tts` | 8200 | Narration text → WAV voiceover (Kokoro-82M, Apache-2.0, runs on CPU) |
-| `extension/` | — | Chrome extension: records steps, screen video, mic and webcam; uploads to the web app. See [extension/README.md](extension/README.md) |
-| `postgres`, `s3` | 5442, 9100 | Postgres 16 and SeaweedFS (S3 API) for local development; use Cloudflare R2 in production |
+| `extension/` | — | Chrome extension (Manifest V3): records steps, screen video, mic and webcam, then uploads to the web app. See [extension/README.md](extension/README.md) |
+| `web/` | 3100 | Next.js 16 / React 19 app: accounts, workspaces, folders, editor, exports, share pages, embed player |
+| `services/ai` | 8100 | Python service: recorded actions → step text (gpt-oss or any OpenAI-compatible LLM) |
+| `services/tts` | 8200 | Python service: narration text → WAV voiceover (Kokoro-82M) |
+| `services/worker` | — | Render worker: MP4 videos and GIFs for each step, made with FFmpeg. See [services/worker/README.md](services/worker/README.md) |
+| `postgres`, `s3` | 5442, 9100 | Postgres 16 and SeaweedFS (S3 API) for local development |
 
-## Run
+More detail: [Tech stack](docs/TECH_STACK.md) · [AI server](docs/AI_SERVER.md)
+
+## Quick start
+
+You need Docker and Chrome. In `.env`, set an LLM endpoint: Groq, OpenRouter, Together or your own server.
 
 ```bash
+git clone https://github.com/Mohtashim-1/Guidde-Alternative.git
+cd Guidde-Alternative
 cp .env.example .env          # set LLM_BASE_URL / LLM_API_KEY (and APP_URL, S3_*, GOOGLE_* for production)
-docker compose up -d --build                  # LLM from a provider (Groq, OpenRouter, ...) or your own server
-docker compose --profile gpu up -d --build    # also run gpt-oss locally on a GPU via vLLM
+docker compose up -d --build                  # LLM from a provider
+docker compose --profile gpu up -d --build    # or also run gpt-oss locally on a GPU via vLLM
 ```
+
+If Docker Desktop is installed but not running, use the system engine: `docker --context default compose up -d --build`.
 
 Then:
 
 1. Open http://localhost:3100 and create an account. The database schema is applied when the web container starts.
-2. Build and load the extension ([extension/README.md](extension/README.md)).
-3. In the web app go to **Settings → Extension tokens**, create a token and paste it, with the
-   workspace URL, into the extension's review page under **Connect your workspace**.
-4. Record. When you press **Stop**, the recording uploads and the editor opens.
+2. Build the extension (`cd extension && npm install && npm run build`), then load `extension/dist` at `chrome://extensions` with **Developer mode → Load unpacked**.
+3. While signed in to the web app, click the Guide Recorder icon and choose **Connect to workspace**. It links to your account automatically. You can also create a token under **Settings → Extension tokens** and paste it into the extension's settings.
+4. Open the site you want to explain, click the extension, and press **Start recording**. When you press **Stop**, the guide opens in the editor.
 
-If Docker Desktop is installed but not running, use the system engine: `docker --context default compose up -d --build`.
-
-### Develop without Docker for the web app
+### Develop the web app outside Docker
 
 ```bash
-docker compose up -d postgres s3 ai tts
-cd web && npm install && npm run migrate && npm run dev        # http://localhost:3100
-cd services/worker && uv run --python 3.12 python -m worker.main
+docker compose up -d postgres s3 ai tts worker
+cd web
+npm install
+set -a && . ../.env && set +a          # the web app does not read ../.env by itself
+npm run migrate
+npm run dev                            # http://localhost:3100 (or: npm run build && npm start)
 ```
+
+To run the worker outside Docker as well: `cd services/worker && uv run --python 3.12 python -m worker.main`.
+
+### Render speed
+
+Rendering runs one step after another. As a rough guide, a guide takes 1–1.5× the length of the finished video to render: a 100-step guide with a 10-minute video takes about 15 minutes. Splitting very long workflows into several guides keeps each one quick to render and easier to watch.
 
 ## API
 
@@ -115,4 +168,7 @@ fake devices) and the upload to the web app.
 | gpt-oss-120b self-hosted (80 GB GPU) | When volume keeps a GPU busy |
 
 All three use the same code. Only `LLM_BASE_URL` and `LLM_MODEL` change.
-# Guidde-Alternative
+
+## Licence notes
+
+All third-party parts have permissive licences: gpt-oss (Apache-2.0), Kokoro-82M (Apache-2.0), the Inter font (OFL) and icons drawn from Lucide (ISC).
