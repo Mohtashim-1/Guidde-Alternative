@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { Icon } from "./Icon";
 
 /**
  * One-click connect. The extension opens this page (?from=extension); we create an extension token
@@ -39,7 +40,7 @@ export function ConnectExtension({ appUrl, fromExtension }: { appUrl: string; fr
       <div className="panel connect-hero">
         {/* Read by the Guide Recorder extension. */}
         <div id="guide-recorder-connect" data-token={token} data-url={window.location.origin} hidden />
-        <div className="success-ring">✓</div>
+        <div className="success-ring"><Icon name="check" size={34} /></div>
         <h1>Extension connected</h1>
         <p className="muted" style={{ margin: 0 }}>
           You can close this tab. Click the Guide Recorder icon in Chrome and press <strong>Start recording</strong>.
@@ -51,7 +52,7 @@ export function ConnectExtension({ appUrl, fromExtension }: { appUrl: string; fr
 
   return (
     <div className="panel connect-hero">
-      <div className="art">🧩</div>
+      <div className="art"><Icon name="puzzle" size={32} /></div>
       <h1>Record a new guide</h1>
       <p className="muted" style={{ margin: 0 }}>Guides are recorded with the Guide Recorder Chrome extension.</p>
       <ol className="check-list">

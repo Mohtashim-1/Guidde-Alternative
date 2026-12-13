@@ -24,6 +24,7 @@ export function Player({
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [current, setCurrent] = useState(-1);
+  const navRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (countView) fetch(`/api/s/${slug}/view`, { method: "POST" }).catch(() => {});
   }, [slug, countView]);
@@ -39,14 +40,19 @@ export function Player({
     chapters.forEach((c, i) => {
       if (t >= c.start_ms) idx = i;
     });
-    setCurrent(idx);
+    if (idx !== current) {
+      setCurrent(idx);
+      const strip = navRef.current;
+      const el = strip?.children[idx] as HTMLElement | undefined;
+      if (el && strip) strip.scrollTo({ left: el.offsetLeft - 8, behavior: "smooth" });
+    }
   };
   if (embed) return <video ref={ref} src={videoUrl} poster={posterUrl ?? undefined} controls preload="metadata" playsInline />;
   return (
     <div className="player">
-      <video ref={ref} className="video" src={videoUrl} poster={posterUrl ?? undefined} controls preload="metadata" playsInline onTimeUpdate={onTime} />
+      <video ref={ref} className="video" src={videoUrl} poster={posterUrl ?? undefined} controls preload="metadata" playsInline onTimeUpdate={onTime} onSeeked={onTime} />
       {chapters.length > 0 && (
-        <nav className="chapters" aria-label="Chapters">
+        <nav className="chapters" aria-label="Chapters" ref={navRef}>
           {chapters.map((c, i) => (
             <button
               key={c.step_id + i}

@@ -8,6 +8,8 @@ import { api } from "./api";
 import { plain } from "./Rich";
 import { autosize, RichField } from "./RichField";
 import { Screenshot } from "./Screenshot";
+import { Icon, type IconName } from "./Icon";
+import { ThemeToggle } from "./ThemeToggle";
 
 type GuidePatch = Partial<
   Pick<
@@ -52,11 +54,11 @@ function AutoText(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea ref={ref} rows={1} {...props} />;
 }
 
-const ANNOTATIONS: { key: keyof Annotations; label: string; hint: string }[] = [
-  { key: "box", label: "▢ Highlight", hint: "Box around the clicked element" },
-  { key: "arrow", label: "↗ Arrow", hint: "Arrow pointing at the element" },
-  { key: "ripple", label: "◎ Click", hint: "Click animation in the video" },
-  { key: "zoom", label: "⊕ Zoom", hint: "Zoom in on the element in the video" },
+const ANNOTATIONS: { key: keyof Annotations; icon: IconName; label: string; hint: string }[] = [
+  { key: "box", icon: "box", label: "Highlight", hint: "Box around the clicked element" },
+  { key: "arrow", icon: "arrow", label: "Arrow", hint: "Arrow pointing at the element" },
+  { key: "ripple", icon: "click", label: "Click", hint: "Click animation in the video" },
+  { key: "zoom", icon: "zoom", label: "Zoom", hint: "Zoom in on the element in the video" },
 ];
 
 export function Editor({ initial, folders }: { initial: ClientGuide; folders: FolderRow[] }) {
@@ -74,6 +76,8 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
   const pending = useRef(0);
   const audio = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const chaptersRef = useRef<HTMLDivElement | null>(null);
+  const [chapterIdx, setChapterIdx] = useState(-1);
   const docRef = useRef<HTMLDivElement | null>(null);
 
   const recordingMode = guide.has_recording && guide.use_recording;
@@ -140,6 +144,17 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
     root.querySelectorAll("[data-step-id]").forEach((el) => io.observe(el));
     return () => io.disconnect();
   }, [guide.steps.length]);
+
+  // Keep the active step visible in the rail (long guides scroll far past the window).
+  const railRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const rail = railRef.current;
+    const item = activeId ? rail?.querySelector<HTMLElement>(`[data-rail-id="${CSS.escape(activeId)}"]`) : null;
+    if (!rail || !item) return;
+    const top = item.offsetTop;
+    if (top < rail.scrollTop + 40 || top + item.offsetHeight > rail.scrollTop + rail.clientHeight - 20)
+      rail.scrollTo({ top: top - rail.clientHeight / 3, behavior: "smooth" });
+  }, [activeId]);
 
   const goTo = (id: string) => {
     setActiveId(id);
@@ -292,6 +307,20 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
     say(`${what} copied.`);
   };
 
+  // Highlight the chapter that is playing and keep it visible in the strip.
+  const onVideoTime = () => {
+    const t = (videoRef.current?.currentTime ?? 0) * 1000;
+    let idx = -1;
+    guide.chapters.forEach((c, i) => {
+      if (t >= c.start_ms) idx = i;
+    });
+    if (idx === chapterIdx) return;
+    setChapterIdx(idx);
+    const el = chaptersRef.current?.children[idx] as HTMLElement | undefined;
+    const strip = chaptersRef.current;
+    if (el && strip) strip.scrollTo({ left: el.offsetLeft - 8, behavior: "smooth" });
+  };
+
   const seek = (ms: number) => {
     if (videoRef.current) {
       videoRef.current.currentTime = ms / 1000;
@@ -302,47 +331,49 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
   const hasText = guide.steps.some((s) => s.title.trim());
   const working = !!busy && !busy.startsWith("playing:");
   const voiceBtn = (key: string, text: string) =>
-    busy === `voice:${key}` ? "…" : busy === `playing:${key}` ? "■" : "▶";
+    busy === `voice:${key}` ? "…" : busy === `playing:${key}` ? <Icon name="stop" size={14} /> : <Icon name="play" size={14} />;
 
   // ------------------------------------------------------------ UI
   return (
     <div className="ed">
       <header className="ed-head">
-        <Link href="/" className="btn icon-btn" aria-label="All guides" title="All guides">
-          ←
+        <Link href="/" className="btn back-btn" aria-label="All guides" title="All guides">
+          <Icon name="back" size={18} />
+          <span>Guides</span>
         </Link>
-        <Link href="/" className="logo" aria-label="Home">
-          <span className="logo-mark">▶</span>
-        </Link>
+        <span className="head-sep" aria-hidden />
         <input className="title-input" aria-label="Guide title" value={guide.title} onChange={(e) => patchGuide({ title: e.target.value })} />
         <span className="saved" aria-live="polite">
-          {saveState === "saving" ? "Saving…" : saveState === "saved" ? "✓ Saved" : saveState === "error" ? "Not saved" : ""}
+          {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : saveState === "error" ? "Not saved" : ""}
         </span>
         <span style={{ flex: 1 }} />
+        <ThemeToggle />
         <button className="soft" disabled={working} onClick={() => setTab("share")}>
           Share
         </button>
         <button className="primary" disabled={rendering || working || !guide.steps.length} onClick={() => { setTab("video"); render("video"); }}>
-          {rendering ? "Rendering…" : guide.video_url ? "↻ Re-render video" : "▶ Make video"}
+          {rendering ? "Rendering…" : guide.video_url ? <><Icon name="refresh" size={15} /> Re-render video</> : <><Icon name="play" size={13} /> Make video</>}
         </button>
       </header>
 
       <div className="ed-body">
         {/* ---------------- step rail */}
-        <nav className="ed-rail" aria-label="Steps">
+        <nav className="ed-rail" aria-label="Steps" ref={railRef}>
           <div className="rail-label">
             <span>Steps</span>
             <span>{guide.steps.length}</span>
           </div>
           {guide.intro_slide && (
             <button className="rail-item rail-slide" onClick={() => document.getElementById("intro")?.scrollIntoView()}>
-              <span className="rail-num">▸</span>
+              <span className="rail-num"><Icon name="video" size={14} /></span>
               <span className="rail-thumb" style={{ background: guide.brand_color }}>Intro</span>
             </button>
           )}
           {guide.steps.map((s, i) => (
             <button
               key={s.id}
+              data-rail-id={s.id}
+              aria-current={activeId === s.id ? "step" : undefined}
               className={`rail-item ${activeId === s.id ? "on" : ""} ${dragId === s.id ? "dragging" : ""} ${overId === s.id && dragId !== s.id ? "drop-target" : ""}`}
               draggable
               onClick={() => goTo(s.id)}
@@ -379,7 +410,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
           ))}
           {guide.outro_slide && (
             <button className="rail-item rail-slide" onClick={() => document.getElementById("outro")?.scrollIntoView()}>
-              <span className="rail-num">▸</span>
+              <span className="rail-num"><Icon name="video" size={14} /></span>
               <span className="rail-thumb" style={{ background: guide.brand_color }}>Outro</span>
             </button>
           )}
@@ -399,11 +430,11 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
               <div className="doc-toolbar">
                 {hasText && confirm !== "generate" ? (
                   <button className="soft small" disabled={working} onClick={() => setConfirm("generate")}>
-                    ✨ Rewrite all with AI
+                    <Icon name="sparkles" size={14} /> Rewrite all with AI
                   </button>
                 ) : (
                   <button className="primary small" disabled={working} onClick={() => runGenerate()}>
-                    {busy === "generate" ? "Writing…" : hasText ? "Replace all text?" : "✨ Write steps with AI"}
+                    {busy === "generate" ? "Writing…" : hasText ? "Replace all text?" : <><Icon name="sparkles" size={14} /> Write steps with AI</>}
                   </button>
                 )}
                 {confirm === "generate" && (
@@ -420,15 +451,15 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
             {guide.video_url && guide.render_status === "ready" && (
               <section className="panel doc-step" style={{ gap: 12 }}>
                 <div className="spread">
-                  <h3 style={{ fontSize: 15 }}>🎬 Video</h3>
+                  <h3 className="card-head"><Icon name="video" size={17} /> Video</h3>
                   {guide.video_duration_ms && <span className="badge">{fmtTime(guide.video_duration_ms)}</span>}
                 </div>
-                <video ref={videoRef} className="video" src={guide.video_url} controls preload="metadata" />
+                <video ref={videoRef} className="video" src={guide.video_url} controls preload="metadata" onTimeUpdate={onVideoTime} onSeeked={onVideoTime} />
                 {guide.chapters.length > 0 && (
-                  <div className="chapters">
+                  <div className="chapters" ref={chaptersRef} aria-label="Chapters">
                     {guide.chapters.map((c, i) => (
-                      <button key={c.step_id + i} className="chapter" onClick={() => seek(c.start_ms)}>
-                        <span className="t">{fmtTime(c.start_ms)}</span>
+                      <button key={c.step_id + i} className={`chapter ${i === chapterIdx ? "on" : ""}`} aria-current={i === chapterIdx ? "step" : undefined} onClick={() => seek(c.start_ms)}>
+                        <span className="t">{i + 1} · {fmtTime(c.start_ms)}</span>
                         <span>{plain(c.title)}</span>
                       </button>
                     ))}
@@ -444,7 +475,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                   <span className="faint" style={{ fontSize: 13 }}>Shown with the title before step 1</span>
                 </div>
                 <div className="voice">
-                  <span className="voice-ico">🎙</span>
+                  <span className="voice-ico"><Icon name="mic" size={15} /></span>
                   <div>
                     <div className="voice-label">Voiceover</div>
                     <AutoText aria-label="Intro narration" value={guide.intro_narration} onChange={(e) => patchGuide({ intro_narration: e.target.value })} />
@@ -478,28 +509,28 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                       onChange={(v) => patchStep(s.id, { title: v })}
                     />
                     <div className="step-tools">
-                      <button className="icon-btn" title="Move up" disabled={i === 0 || working} onClick={() => move(s.id, -1)}>
-                        ↑
+                      <button className="icon-btn" title="Move up" disabled={i === 0 || working} aria-label="Move up" onClick={() => move(s.id, -1)}>
+                        <Icon name="up" size={16} />
                       </button>
-                      <button className="icon-btn" title="Move down" disabled={i === guide.steps.length - 1 || working} onClick={() => move(s.id, 1)}>
-                        ↓
+                      <button className="icon-btn" title="Move down" disabled={i === guide.steps.length - 1 || working} aria-label="Move down" onClick={() => move(s.id, 1)}>
+                        <Icon name="down" size={16} />
                       </button>
                       <button className="icon-btn" title="Rewrite this step with AI" disabled={working} onClick={() => runGenerate([s.id])}>
-                        {busy === `rewrite:${s.id}` ? "…" : "✨"}
+                        {busy === `rewrite:${s.id}` ? "…" : <Icon name="sparkles" size={16} />}
                       </button>
-                      <button className="icon-btn" title="Split into two steps" disabled={working} onClick={() => stepOp("split", s.id)}>
-                        ⑃
+                      <button className="icon-btn" title="Split into two steps" disabled={working} aria-label="Split into two steps" onClick={() => stepOp("split", s.id)}>
+                        <Icon name="split" size={16} />
                       </button>
-                      <button className="icon-btn" title="Merge with next step" disabled={working || i === guide.steps.length - 1} onClick={() => stepOp("merge", s.id)}>
-                        ⊕
+                      <button className="icon-btn" title="Merge with next step" disabled={working || i === guide.steps.length - 1} aria-label="Merge with next step" onClick={() => stepOp("merge", s.id)}>
+                        <Icon name="merge" size={16} />
                       </button>
                       {confirm === `delete:${s.id}` ? (
                         <button className="small danger-solid" onClick={() => deleteStep(s.id)} onBlur={() => setConfirm(null)} autoFocus>
                           Delete?
                         </button>
                       ) : (
-                        <button className="icon-btn danger" title="Delete step" disabled={working} onClick={() => setConfirm(`delete:${s.id}`)}>
-                          🗑
+                        <button className="icon-btn danger" title="Delete step" disabled={working} aria-label="Delete step" onClick={() => setConfirm(`delete:${s.id}`)}>
+                          <Icon name="trash" size={16} />
                         </button>
                       )}
                     </div>
@@ -519,7 +550,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                   </div>
 
                   <div className="voice">
-                    <span className="voice-ico">🎙</span>
+                    <span className="voice-ico"><Icon name="mic" size={15} /></span>
                     <div>
                       <div className="voice-label">Voiceover</div>
                       <AutoText
@@ -538,7 +569,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                     <div className="pills">
                       {ANNOTATIONS.map((a) => (
                         <button key={a.key} className={`pill-toggle ${ann[a.key] ? "on" : ""}`} title={a.hint} aria-pressed={ann[a.key]} onClick={() => setAnn(a.key)}>
-                          {a.label}
+                          <Icon name={a.icon} size={14} /> {a.label}
                         </button>
                       ))}
                     </div>
@@ -576,7 +607,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                   <span className="faint" style={{ fontSize: 13 }}>Closes the video</span>
                 </div>
                 <div className="voice">
-                  <span className="voice-ico">🎙</span>
+                  <span className="voice-ico"><Icon name="mic" size={15} /></span>
                   <div>
                     <div className="voice-label">Voiceover</div>
                     <AutoText aria-label="Outro narration" value={guide.outro_narration} onChange={(e) => patchGuide({ outro_narration: e.target.value })} />
@@ -618,11 +649,11 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                         : "Narrated with the voice below, with highlights, zoom and chapters."}
                     </span>
                     <button className="primary big" disabled={working || !guide.steps.length} onClick={() => render("video")}>
-                      {guide.video_url ? "↻ Render again" : "▶ Make video"}
+                      {guide.video_url ? <><Icon name="refresh" size={16} /> Render again</> : <><Icon name="play" size={14} /> Make video</>}
                     </button>
                     {guide.video_download_url && guide.render_status === "ready" && (
                       <a className="btn" href={guide.video_download_url}>
-                        ⬇ Download MP4
+                        <Icon name="download" size={16} /> Download MP4
                       </a>
                     )}
                   </>
@@ -677,7 +708,9 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                 </label>
                 <label className="switch">
                   Brand colour
-                  <input type="color" className="swatch" value={guide.brand_color} onChange={(e) => patchGuide({ brand_color: e.target.value }, 300)} />
+                  <span className="swatch" style={{ background: guide.brand_color }}>
+                    <input type="color" aria-label="Brand colour" value={guide.brand_color} onChange={(e) => patchGuide({ brand_color: e.target.value }, 300)} />
+                  </span>
                 </label>
               </div>
 
@@ -723,7 +756,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                     </div>
                     <div className="row">
                       <a className="btn small" href={guide.share_url} target="_blank" rel="noreferrer">
-                        Open ↗
+                        Open <Icon name="external" size={13} />
                       </a>
                       <span className="badge info">
                         {guide.view_count} view{guide.view_count === 1 ? "" : "s"}
@@ -755,21 +788,21 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
                 <h4>Written guide</h4>
                 <div className="export-grid">
                   <a className="btn" href={`/api/guides/${guide.id}/export?format=pdf`}>
-                    <span className="ico">📄</span>PDF<small>Print-ready</small>
+                    <span className="ico"><Icon name="file" size={22} /></span>PDF<small>Print-ready</small>
                   </a>
                   <a className="btn" href={`/api/guides/${guide.id}/export?format=html`}>
-                    <span className="ico">🌐</span>Web page<small>One HTML file</small>
+                    <span className="ico"><Icon name="globe" size={22} /></span>Web page<small>One HTML file</small>
                   </a>
                   <a className="btn" href={`/api/guides/${guide.id}/export?format=md`}>
-                    <span className="ico">⌘</span>Markdown<small>Zip with images</small>
+                    <span className="ico"><Icon name="code" size={22} /></span>Markdown<small>Zip with images</small>
                   </a>
                   {guide.video_download_url && guide.render_status === "ready" ? (
                     <a className="btn" href={guide.video_download_url}>
-                      <span className="ico">🎬</span>MP4<small>The video</small>
+                      <span className="ico"><Icon name="video" size={22} /></span>MP4<small>The video</small>
                     </a>
                   ) : (
                     <button disabled title="Make the video first">
-                      <span className="ico">🎬</span>MP4<small>Make video first</small>
+                      <span className="ico"><Icon name="video" size={22} /></span>MP4<small>Make video first</small>
                     </button>
                   )}
                 </div>
@@ -826,7 +859,7 @@ export function Editor({ initial, folders }: { initial: ClientGuide; folders: Fo
         <div className={`toast ${toast.error ? "error" : ""}`} role="status">
           {toast.text}
           <button onClick={() => setToast(null)} aria-label="Dismiss">
-            ✕
+            <Icon name="x" size={15} />
           </button>
         </div>
       )}

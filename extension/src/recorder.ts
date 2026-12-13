@@ -3,7 +3,7 @@
 // this page and talks to it with runtime messages.
 
 import type { Message } from "./types";
-import { h, nodes, send } from "./ui";
+import { h, icon, nodes, send } from "./ui";
 import { addChunk, saveMeta } from "./videoStore";
 
 const params = new URLSearchParams(location.search);
@@ -39,36 +39,87 @@ function openPermissionSettings() {
   chrome.tabs.create({ url: `chrome://settings/content/siteDetails?site=${site}` });
 }
 
-function view(state: "idle" | "starting" | "recording" | "paused" | "error" | "done", error = "") {
-  const lines = nodes(
-    wantMic && "microphone",
-    wantCamera && "webcam",
+type State = "idle" | "starting" | "recording" | "paused" | "error" | "done";
+
+// Elapsed recording time, paused while the recording is paused.
+let elapsedMs = 0;
+let runningSince = 0;
+let ticker = 0;
+function clock(state: State) {
+  if (state === "recording" && !runningSince) runningSince = Date.now();
+  if (state !== "recording" && runningSince) {
+    elapsedMs += Date.now() - runningSince;
+    runningSince = 0;
+  }
+  clearInterval(ticker);
+  const paint = () => {
+    const el = document.getElementById("timer");
+    if (!el) return;
+    const s = Math.floor((elapsedMs + (runningSince ? Date.now() - runningSince : 0)) / 1000);
+    el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  };
+  if (state === "recording") ticker = window.setInterval(paint, 500);
+  queueMicrotask(paint);
+}
+
+const COPY: Record<State, [string, string]> = {
+  idle: ["Ready to record", "Pick the screen, window or tab to record. This window minimizes when recording starts."],
+  starting: ["Choose what to share", "Select a screen, window or tab in Chrome's picker."],
+  recording: ["Recording", "Do your task as usual. Every click becomes a step."],
+  paused: ["Paused", "Resume from the extension button when you're ready."],
+  error: ["Couldn't start", ""],
+  done: ["Recording saved", "Your guide is being prepared. You can close this window."],
+};
+
+function sourceRow(ico: "monitor" | "mic" | "camera", label: string, on: boolean) {
+  return h(
+    "li",
+    { class: on ? "src" : "src off" },
+    h("span", { class: "src-ico" }, icon(ico, 16)),
+    h("span", { class: "src-label", text: label }),
+    h("span", { class: "src-state" }, icon(on ? "check" : "x", 14), h("span", { text: on ? "On" : "Off" })),
   );
+}
+
+function view(state: State, error = "") {
+  clock(state);
+  const live = state === "recording" || state === "paused";
+  const badge =
+    state === "done" ? h("div", { class: "hero ok" }, icon("check", 28))
+    : state === "error" ? h("div", { class: "hero bad" }, icon("alert", 26))
+    : state === "paused" ? h("div", { class: "hero paused" }, icon("pause", 26))
+    : h("div", { class: state === "recording" ? "hero rec live" : "hero rec" }, h("span", { class: "rec-core" }));
   app.replaceChildren(
     ...nodes(
-      h("h1", { text: "Guide Recorder" }),
-      state === "idle" &&
-        h("p", {
-          text: `Pick the screen, window or tab to record${lines.length ? `, with ${lines.join(" and ")}` : ""}. This window minimizes when recording starts. Keep it open until you stop.`,
-        }),
-      state === "idle" && h("button", { class: "primary", text: "Choose what to record", onclick: start }),
-      state === "idle" && h("button", { text: "Cancel", onclick: () => window.close() }),
-      state === "starting" && h("p", { text: "Waiting for you to choose…" }),
-      (state === "recording" || state === "paused") &&
-        h("div", { class: "status" }, h("span", { class: state === "recording" ? "dot on" : "dot" }), h("span", { text: state === "recording" ? "Recording" : "Paused" })),
-      (state === "recording" || state === "paused") &&
-        h("p", { class: "hint", text: "Use the extension button to pause or stop. Closing this window stops the recording." }),
+      h("div", { class: "brand" }, h("span", { class: "logo" }), h("span", { text: "Guide Recorder" })),
+      badge,
+      h("h1", { text: COPY[state][0] }),
+      live && h("div", { class: "timer", id: "timer", text: "0:00" }),
+      h("p", { class: "lead", text: state === "error" ? error : COPY[state][1] }),
+      (state === "idle" || state === "starting") &&
+        h("ul", { class: "sources" }, sourceRow("monitor", "Screen", true), sourceRow("mic", "Microphone", wantMic), sourceRow("camera", "Webcam", wantCamera)),
       warnings.length > 0 &&
         h(
           "div",
           { class: "warn" },
+          h("div", { class: "warn-head" }, icon("alert", 15), h("span", { text: "Some devices didn't start" })),
           ...warnings.map((w) => h("p", { text: w })),
-          h("p", { class: "hint", text: "The recording continues without it. The AI voiceover is used instead of your voice." }),
-          h("button", { text: "Open permission settings", onclick: openPermissionSettings }),
+          h("p", { class: "hint", text: "The recording continues without them. The AI voiceover is used instead of your voice." }),
+          h("button", { class: "link", text: "Open permission settings", onclick: openPermissionSettings }),
         ),
-      state === "error" && h("p", { class: "error", text: error }),
-      state === "error" && h("button", { class: "primary", text: "Try again", onclick: start }),
-      state === "done" && h("p", { text: "Saved. You can close this window." }),
+      h(
+        "div",
+        { class: "actions" },
+        ...nodes(
+          state === "idle" && h("button", { class: "primary big", text: "Choose what to record", onclick: start }),
+          state === "idle" && h("button", { class: "plain", text: "Cancel", onclick: () => window.close() }),
+          state === "starting" && h("button", { class: "primary big", text: "Waiting for your choice…", disabled: true }),
+          state === "error" && h("button", { class: "primary big", text: "Try again", onclick: start }),
+          state === "error" && h("button", { class: "plain", text: "Close", onclick: () => window.close() }),
+          state === "done" && h("button", { class: "primary big", text: "Close window", onclick: () => window.close() }),
+        ),
+      ),
+      live && h("p", { class: "hint", text: "Pause or stop from the extension button. Closing this window stops the recording." }),
     ),
   );
 }

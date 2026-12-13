@@ -140,8 +140,8 @@ export async function startRecording(options: RecordOptions = DEFAULT_OPTIONS): 
   const win = await chrome.windows.create({
     url: chrome.runtime.getURL(`recorder.html?${params}`),
     type: "popup",
-    width: 460,
-    height: 420,
+    width: 440,
+    height: 600,
     focused: true,
   });
   await setSession({ waitingForVideo: true, recorderWindowId: win?.id });

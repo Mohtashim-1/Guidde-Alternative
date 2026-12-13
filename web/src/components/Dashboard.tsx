@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FolderRow } from "@/lib/types";
 import { api } from "./api";
 import { plain } from "./Rich";
+import { Icon } from "./Icon";
 
 export interface GuideCard {
   id: string;
@@ -65,17 +66,17 @@ function CardMenu({
   return (
     <div className="menu" ref={ref}>
       <button className="icon-btn" aria-label="Guide actions" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        ⋯
+        <Icon name="more" size={18} />
       </button>
       {open && (
         <div className="menu-pop" role="menu">
-          <Link href={`/guides/${g.id}`}>✎ Edit</Link>
+          <Link href={`/guides/${g.id}`}><Icon name="pencil" size={15} /> Edit</Link>
           <div className="sep" />
           <div className="label">Move to folder</div>
-          <button onClick={() => { onMove(null); setOpen(false); }}>{g.folder_id === null ? "✓ " : ""}No folder</button>
+          <button onClick={() => { onMove(null); setOpen(false); }}><span className="menu-check">{g.folder_id === null && <Icon name="check" size={14} />}</span>No folder</button>
           {folders.map((f) => (
             <button key={f.id} onClick={() => { onMove(f.id); setOpen(false); }}>
-              {g.folder_id === f.id ? "✓ " : ""}📁 {f.name}
+              <span className="menu-check">{g.folder_id === f.id && <Icon name="check" size={14} />}</span>{f.name}
             </button>
           ))}
           <div className="sep" />
@@ -85,7 +86,7 @@ function CardMenu({
             </button>
           ) : (
             <button className="danger" onClick={() => setSure(true)}>
-              🗑 Delete guide
+              <Icon name="trash" size={15} /> Delete guide
             </button>
           )}
         </div>
@@ -170,12 +171,12 @@ export function Dashboard({
       <aside className="sidebar">
         <div className="sidebar-label">Library</div>
         <button className={`item ${active === null ? "active" : ""}`} onClick={() => setActive(null)}>
-          🗂 All guides <span className="count">{guides.length}</span>
+          <Icon name="library" size={16} /> All guides <span className="count">{guides.length}</span>
         </button>
         <div className="sidebar-label">Folders</div>
         {folders.map((f) => (
           <button key={f.id} className={`item ${active === f.id ? "active" : ""}`} onClick={() => setActive(f.id)}>
-            📁 {f.name} <span className="count">{guides.filter((g) => g.folder_id === f.id).length}</span>
+            <Icon name="folder" size={16} /> {f.name} <span className="count">{guides.filter((g) => g.folder_id === f.id).length}</span>
           </button>
         ))}
         <form
@@ -193,7 +194,7 @@ export function Dashboard({
       <section>
         <div className="page-head">
           <div>
-            <h1>{activeFolder ? activeFolder.name : userName ? `Hi ${userName.split(" ")[0]} 👋` : "Your guides"}</h1>
+            <h1>{activeFolder ? activeFolder.name : userName ? `Hi, ${userName.split(" ")[0]}` : "Your guides"}</h1>
             <p className="muted">
               {activeFolder ? `${shown.length} guide${shown.length === 1 ? "" : "s"} in this folder` : "Every recording becomes a step-by-step guide and a narrated video."}
             </p>
@@ -220,7 +221,7 @@ export function Dashboard({
 
         {!extensionConnected && (
           <div className="panel section" style={{ marginBottom: 20, gridTemplateColumns: "auto 1fr auto", alignItems: "center", background: "var(--accent-tint)" }}>
-            <span style={{ fontSize: 28 }}>🧩</span>
+            <span className="tile-ico"><Icon name="puzzle" size={22} /></span>
             <div>
               <strong>Connect the Chrome extension to start recording</strong>
               <div className="muted" style={{ fontSize: 14 }}>One click: no tokens to copy.</div>
@@ -233,7 +234,7 @@ export function Dashboard({
 
         {shown.length === 0 ? (
           <div className="panel empty-state">
-            <div className="art">🎬</div>
+            <div className="art"><Icon name="video" size={30} /></div>
             <h2 style={{ fontSize: 20 }}>{query ? "No guides match your search" : guides.length ? "No guides in this folder" : "Create your first guide"}</h2>
             {!guides.length && (
               <>
@@ -261,11 +262,11 @@ export function Dashboard({
                     aria-label={`Open ${plain(g.title)}`}
                   >
                     <span className="play">
-                      <span>✎</span>
+                      <span><Icon name="pencil" size={18} /></span>
                     </span>
                     <span className="thumb-meta">
                       <span className="pill">{g.step_count} steps</span>
-                      {g.video_duration_ms && g.render_status === "ready" && <span className="pill">▶ {fmtTime(g.video_duration_ms)}</span>}
+                      {g.video_duration_ms && g.render_status === "ready" && <span className="pill"><Icon name="play" size={10} /> {fmtTime(g.video_duration_ms)}</span>}
                     </span>
                   </Link>
                   <div className="card-body">
@@ -281,7 +282,7 @@ export function Dashboard({
                           <span className="dot" /> {status[0]}
                         </span>
                       )}
-                      {g.visibility === "public" && <span className="badge info">👁 {g.view_count}</span>}
+                      {g.visibility === "public" && <span className="badge info"><Icon name="eye" size={13} /> {g.view_count}</span>}
                     </span>
                     <CardMenu g={g} folders={folders} onMove={(f) => moveGuide(g, f)} onDelete={() => deleteGuide(g)} />
                   </div>

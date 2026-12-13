@@ -1,11 +1,13 @@
 import Link from "next/link";
 import type { User } from "@/lib/auth";
 import { LogoutButton } from "./LogoutButton";
+import { Icon, Mark } from "./Icon";
+import { ThemeToggle } from "./ThemeToggle";
 
 export function Logo({ light = false }: { light?: boolean }) {
   return (
     <Link href="/" className="logo" style={light ? { color: "#fff" } : undefined}>
-      <span className="logo-mark">▶</span> Guides
+      <Mark /> Guides
     </Link>
   );
 }
@@ -26,9 +28,10 @@ export function AppShell({ user, children, active }: { user: User; children: Rea
             </Link>
           </nav>
           <Link href="/extension/connect" className="btn primary small">
-            ● New recording
+            <Icon name="record" size={12} /> New recording
           </Link>
           <div className="user-menu">
+            <ThemeToggle />
             <span className="avatar" title={user.email}>
               {initial}
             </span>

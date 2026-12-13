@@ -1,5 +1,7 @@
 "use client";
 
+import { Icon } from "./Icon";
+
 export function LogoutButton() {
   return (
     <button
@@ -9,7 +11,7 @@ export function LogoutButton() {
         window.location.href = "/login";
       }}
     >
-      Sign out
+      <Icon name="logout" size={15} /> Sign out
     </button>
   );
 }

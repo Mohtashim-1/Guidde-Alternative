@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { api } from "./api";
+import { Icon } from "./Icon";
 
 interface Token {
   id: string;
@@ -55,10 +56,10 @@ export function TokensPanel({ initial, appUrl }: { initial: Token[]; appUrl: str
           {tokens.map((t) => (
             <div key={t.id} className="spread" style={{ borderTop: "1px solid var(--border)", padding: "10px 0" }}>
               <div className="row" style={{ gap: 12 }}>
-                <span style={{ fontSize: 20 }}>🧩</span>
+                <span className="tile-ico"><Icon name="puzzle" size={18} /></span>
                 <div>
                   <div style={{ fontWeight: 500 }}>{t.name}</div>
-                  <div className="faint" style={{ fontSize: 12 }}>
+                  <div className="faint" style={{ fontSize: 12 }} suppressHydrationWarning>
                     Connected {new Date(t.created_at).toLocaleDateString()} ·{" "}
                     {t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleString()}` : "not used yet"}
                   </div>

@@ -1,11 +1,12 @@
 import type { ClientStep } from "@/lib/types";
+import { Icon } from "./Icon";
 
 /** Screenshot with a live preview of the highlight box and arrow, drawn in viewport coordinates. */
 export function Screenshot({ step, alt }: { step: Pick<ClientStep, "screenshot_url" | "highlight" | "annotations" | "action" | "position">; alt?: string }) {
   if (!step.screenshot_url) {
     return (
       <div className="shot">
-        <div className="noimg"><span style={{ fontSize: 26 }}>🖼</span>No screenshot for this step</div>
+        <div className="noimg"><Icon name="image" size={28} />No screenshot for this step</div>
       </div>
     );
   }

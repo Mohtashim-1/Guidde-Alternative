@@ -26,7 +26,7 @@ export default async function SharePage({ params }: { params: Promise<{ slug: st
           <span style={{ flex: 1 }} />
           {isMember && (
             <Link className="btn small" href={`/guides/${guide.id}`}>
-              ✎ Edit guide
+              Edit guide
             </Link>
           )}
         </div>
@@ -35,7 +35,7 @@ export default async function SharePage({ params }: { params: Promise<{ slug: st
         <div className="share-hero">
           {guide.visibility === "private" && (
             <span className="badge warn" style={{ justifySelf: "start" }}>
-              🔒 Private: only your workspace can see this
+              Private: only your workspace can see this
             </span>
           )}
           <h1>{plain(guide.title)}</h1>
